@@ -1,0 +1,150 @@
+# ===== .NET =====
+## Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+## .NET Core
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+## Build results
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.userprefs
+*.vs/
+*.vscode/
+
+## NuGet
+*.nupkg
+*.snupkg
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
+*.nuget.props
+*.nuget.targets
+.nuget/
+
+## Test results
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+TestResult.xml
+
+## EF Core
+*.dbmdl
+*.ldf
+*.mdf
+
+## Publish
+*.publishproj
+*.publishsettings
+publish/
+
+## User-specific files
+*.rsuser
+*.suo
+*.user
+
+## Visual Studio cache files
+*.cache
+*.tssrc
+
+## ASP.NET Core
+appsettings.Development.json
+appsettings.Local.json
+appsettings.Production.json
+*.secret.json
+secrets.json
+
+# ===== Node.js / Frontend =====
+## Dependencies
+node_modules/
+.pnp
+.pnp.js
+.pnp.cjs
+.pnp.zipline/
+
+## Build output
+dist/
+dist-ssr/
+build/
+out/
+.next/
+.nuxt/
+.output/
+
+## Vite
+*.local
+.vite/
+.vite-cache/
+
+## Testing
+coverage/
+*.lcov
+.nyc_output/
+
+## Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+## Environment variables
+.env
+.env.local
+.env.*.local
+!.env.example
+
+## Editor / OS
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+## TypeScript
+*.tsbuildinfo
+
+## Cache directories
+.cache/
+.parcel-cache/
+.turbo/
+.eslintcache
+.stylelintcache
+
+# ===== Misc =====
+## Plan files
+*.plan.md
+
+## Temporary files
+*.tmp
+*.bak
+*.old
+
+## Trae / AI tools
+.claude/
+.trae/
+.trae-cn/
+
+## Project-specific
+data/
+uploads/
+*.sqlite
+*.sqlite3
