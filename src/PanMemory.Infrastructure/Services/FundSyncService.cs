@@ -1,0 +1,138 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using PanMemory.Domain.Entities;
+using PanMemory.Domain.Services;
+using PanMemory.Infrastructure.Data;
+
+namespace PanMemory.Infrastructure.Services;
+
+public interface IFundSyncService
+{
+    Task SyncEstimationAsync(CancellationToken ct = default);
+    Task SyncDailyNavAsync(CancellationToken ct = default);
+    Task BackfillHistoryAsync(string fundCode, DateTime startDate, DateTime endDate, CancellationToken ct = default);
+}
+
+public class FundSyncService : IFundSyncService
+{
+    private readonly PanMemoryDbContext _db;
+    private readonly IFundNavClient _client;
+    private readonly ILogger<FundSyncService> _logger;
+
+    public FundSyncService(PanMemoryDbContext db, IFundNavClient client, ILogger<FundSyncService> logger)
+    {
+        _db = db;
+        _client = client;
+        _logger = logger;
+    }
+
+    public async Task SyncEstimationAsync(CancellationToken ct = default)
+    {
+        var funds = await _db.Funds.ToListAsync(ct);
+        _logger.LogInformation("Syncing estimation for {Count} funds", funds.Count);
+
+        foreach (var fund in funds)
+        {
+            try
+            {
+                var est = await _client.GetEstimationAsync(fund.Code, ct);
+                if (est == null) continue;
+
+                fund.LatestNav = est.LastNav;
+                fund.LatestNavDate = est.LastNavDate;
+                fund.LatestEstimation = est.EstimatedNav;
+                fund.LatestEstimationTime = est.EstimatedTime;
+                fund.LatestChangePct = est.EstimatedChangePct;
+                _logger.LogDebug("Updated estimation for {Code}: nav={Nav}, est={Est}", fund.Code, est.LastNav, est.EstimatedNav);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to sync estimation for {Code}", fund.Code);
+            }
+        }
+
+        await _db.SaveChangesAsync(ct);
+        _logger.LogInformation("Estimation sync complete");
+    }
+
+    public async Task SyncDailyNavAsync(CancellationToken ct = default)
+    {
+        var funds = await _db.Funds.ToListAsync(ct);
+        var today = DateTime.Today;
+        _logger.LogInformation("Syncing daily NAV for {Count} funds", funds.Count);
+
+        foreach (var fund in funds)
+        {
+            try
+            {
+                var est = await _client.GetEstimationAsync(fund.Code, ct);
+                if (est == null) continue;
+
+                // 用估算接口返回的 dwjz 作为当日净值（15:30 后该字段会更新为当日实际净值）
+                var todayNav = est.LastNav;
+                if (est.LastNavDate == today)
+                {
+                    var existing = await _db.NavHistories.FindAsync(new object?[] { fund.Code, today }, ct);
+                    if (existing == null)
+                    {
+                        _db.NavHistories.Add(new NavHistory
+                        {
+                            FundCode = fund.Code,
+                            Date = today,
+                            UnitNav = todayNav,
+                            CumulativeNav = null,
+                            ChangePct = est.EstimatedChangePct,
+                        });
+                    }
+
+                    fund.LatestNav = todayNav;
+                    fund.LatestNavDate = today;
+                }
+                fund.LatestEstimation = null; // 收盘后清空估算
+                fund.LatestEstimationTime = null;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to sync daily NAV for {Code}", fund.Code);
+            }
+        }
+
+        await _db.SaveChangesAsync(ct);
+        _logger.LogInformation("Daily NAV sync complete");
+    }
+
+    public async Task BackfillHistoryAsync(string fundCode, DateTime startDate, DateTime endDate, CancellationToken ct = default)
+    {
+        _logger.LogInformation("Backfilling history for {Code} from {Start} to {End}", fundCode, startDate, endDate);
+
+        var history = await _client.GetHistoryAsync(fundCode, startDate, endDate, ct);
+        _logger.LogInformation("Fetched {Count} NAV records for {Code}", history.Count, fundCode);
+
+        foreach (var item in history)
+        {
+            var existing = await _db.NavHistories.FindAsync(new object?[] { fundCode, item.Date }, ct);
+            if (existing == null)
+            {
+                _db.NavHistories.Add(new NavHistory
+                {
+                    FundCode = fundCode,
+                    Date = item.Date,
+                    UnitNav = item.UnitNav,
+                    CumulativeNav = item.CumulativeNav,
+                    ChangePct = item.ChangePct,
+                });
+            }
+        }
+
+        var fund = await _db.Funds.FirstOrDefaultAsync(f => f.Code == fundCode, ct);
+        if (fund != null && history.Count > 0)
+        {
+            var latest = history.OrderByDescending(x => x.Date).First();
+            fund.LatestNav = latest.UnitNav;
+            fund.LatestNavDate = latest.Date;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        _logger.LogInformation("Backfill complete for {Code}", fundCode);
+    }
+}
