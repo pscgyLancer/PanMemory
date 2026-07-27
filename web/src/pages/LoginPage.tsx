@@ -44,7 +44,10 @@ export function LoginPage() {
 
   const onSubmit = async (values: FormValues) => {
     try {
-      await loginMutation.mutateAsync(values)
+      await loginMutation.mutateAsync({
+        username: values.username,
+        password: values.password,
+      })
       loginStore(values.username)
       navigate('/', { replace: true })
     } catch (err) {

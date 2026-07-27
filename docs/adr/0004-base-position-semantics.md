@@ -1,6 +1,6 @@
 # ADR-0004: 底仓语义 = 目标市值 + 容差带
 
-- **状态**: Accepted
+- **状态**: SUPERSEDED（被 [ADR-0012](0012-remove-base-position.md) 取代，2026-07-28）
 - **日期**: 2026-07-27
 - **决策者**: Lance
 

@@ -1,8 +1,11 @@
 # ADR-0010: PanMemory 与 PanWatch 关系 + UI/图表库最终选型
 
-- **状态**: Accepted
+- **状态**: Accepted（v2 修订：底仓概念已移除，2026-07-28）
 - **日期**: 2026-07-27
 - **决策者**: Lance
+- **修订历史**:
+  - v1: 借鉴 PanWatch UI，全栈 .NET 重写
+  - v2: 因 [ADR-0012](0012-remove-base-position.md) 移除底仓/补仓止盈，差异化定位调整
 
 ## 背景
 
@@ -28,7 +31,7 @@ License: MIT
 
 - **不 fork PanWatch 源码**（语言割裂，放弃 .NET 优势）
 - **借鉴 UI 模式 + 设计语言**：shadcn/ui + Tailwind 风格统一
-- **功能按 PanMemory MVP 裁剪**：仅基金追踪 + 底仓 + 补仓止盈
+- **功能按 PanMemory MVP 裁剪**：仅基金追踪 + 每日涨跌（养基宝模式，底仓/补仓止盈已移除）
 - **未来 v2/v3 可借鉴 PanWatch 的某些组件设计**（如通知渠道抽象、Agent 触发模式）
 
 ### 2. UI 库：shadcn/ui
@@ -50,7 +53,7 @@ License: MIT
 | 维度 | PanWatch | PanMemory |
 |---|---|---|
 | 主资产 | 股票（A/港/美） | 基金（开放式公募） |
-| 核心概念 | 价格提醒 + AI Agent | 底仓 + 补仓止盈 |
+| 核心概念 | 价格提醒 + AI Agent | 持仓追踪 + 每日涨跌（养基宝模式） |
 | AI 集成 | v1 内置 TradingAgents | v2 路线图 |
 | 栈 | Python | .NET 10 |
 | 存储 | 本地 ./data | 云端 MySQL |

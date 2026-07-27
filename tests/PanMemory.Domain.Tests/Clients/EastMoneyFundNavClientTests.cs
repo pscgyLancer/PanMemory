@@ -36,13 +36,19 @@ public class EastMoneyFundNavClientTests
     }
 
     [Fact]
-    public async Task GetEstimationAsync_Parses_Jsonp_Response()
+    public async Task GetEstimationAsync_Parses_Pingzhongdata_Response()
     {
-        // 东方财富返回的 JSONP：jsonpgz({...});
-        var jsonp = "jsonpgz({\"fundcode\":\"000001\",\"name\":\"华夏成长\",\"jzrq\":\"2026-07-27\",\"dwjz\":\"1.2345\",\"gsz\":\"1.2400\",\"gszzl\":\"0.45\",\"gztime\":\"2026-07-28 10:30\"});";
+        // 东方财富 pingzhongdata JS 脚本：含 fS_name 和 Data_netWorthTrend 数组
+        // ponytail: fundgz jsonp 接口已于 2026-07-21 下线，客户端改用 pingzhongdata
+        // x=1785283200000 ms = 2026-07-29 00:00:00 UTC
+        var js = "var fS_name = \"华夏成长\";\n" +
+                 "var Data_netWorthTrend = [" +
+                 "{\"x\":1785196800000,\"y\":1.2239,\"equityReturn\":-0.10,\"unitMoney\":\"\"}," +
+                 "{\"x\":1785283200000,\"y\":1.2300,\"equityReturn\":0.50,\"unitMoney\":\"\"}" +
+                 "];";
         var client = CreateClient(req => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent(jsonp, Encoding.UTF8, "application/javascript"),
+            Content = new StringContent(js, Encoding.UTF8, "application/javascript"),
         });
 
         var est = await client.GetEstimationAsync("000001");
@@ -50,11 +56,12 @@ public class EastMoneyFundNavClientTests
         Assert.NotNull(est);
         Assert.Equal("000001", est!.FundCode);
         Assert.Equal("华夏成长", est.Name);
-        Assert.Equal(new DateTime(2026, 7, 27), est.LastNavDate);
-        Assert.Equal(1.2345m, est.LastNav);
-        Assert.Equal(1.2400m, est.EstimatedNav);
-        Assert.Equal(0.45m, est.EstimatedChangePct);
-        Assert.Equal(new DateTime(2026, 7, 28, 10, 30, 0), est.EstimatedTime);
+        Assert.Equal(new DateTime(2026, 7, 29), est.LastNavDate);
+        Assert.Equal(1.2300m, est.LastNav);
+        // pingzhongdata 无盘中估值字段
+        Assert.Null(est.EstimatedNav);
+        Assert.Null(est.EstimatedChangePct);
+        Assert.Null(est.EstimatedTime);
     }
 
     [Fact]

@@ -23,14 +23,12 @@ public class HoldingsController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<HoldingDto>>> GetAll(
-        [FromQuery] long? portfolioId,
-        CancellationToken ct)
+    public async Task<ActionResult<IEnumerable<HoldingDto>>> GetAll([FromQuery] long? accountId, CancellationToken ct)
     {
         var query = _db.Holdings.AsNoTracking();
-        if (portfolioId.HasValue)
+        if (accountId.HasValue)
         {
-            query = query.Where(h => h.PortfolioId == portfolioId.Value);
+            query = query.Where(h => h.AccountId == accountId.Value);
         }
 
         var list = await query
@@ -64,29 +62,52 @@ public class HoldingsController : ControllerBase
     [HttpPost]
     public async Task<ActionResult<HoldingDto>> Create([FromBody] CreateHoldingDto dto, CancellationToken ct)
     {
-        var fundExists = await _db.Funds.AnyAsync(f => f.Code == dto.FundCode, ct);
-        if (!fundExists)
+        // 校验账户存在
+        var accountExists = await _db.Accounts.AnyAsync(a => a.Id == dto.AccountId, ct);
+        if (!accountExists)
+        {
+            return BadRequest(new { message = "账户不存在" });
+        }
+
+        // 同一账户下基金不能重复
+        var duplicate = await _db.Holdings.AnyAsync(h => h.AccountId == dto.AccountId && h.FundCode == dto.FundCode, ct);
+        if (duplicate)
+        {
+            return Conflict(new { message = "该账户下已存在此基金持仓" });
+        }
+
+        var fund = await _db.Funds.FirstOrDefaultAsync(f => f.Code == dto.FundCode, ct);
+        if (fund == null)
         {
             return BadRequest(new { message = "基金代码不存在，请先通过 /api/funds/{code} 抓取" });
         }
 
-        var portfolioExists = await _db.Portfolios.AnyAsync(p => p.Id == dto.PortfolioId, ct);
-        if (!portfolioExists)
+        var latestNav = fund.LatestNav;
+        if (latestNav <= 0)
         {
-            return BadRequest(new { message = "组合不存在" });
+            return BadRequest(new { message = "基金最新净值为 0，无法反推份额。请等待净值同步。" });
         }
+
+        // 养基宝模式：根据 currentMarketValue 和 totalPnl 反推期初快照
+        // shares = currentMarketValue / latestNav
+        // totalCost = currentMarketValue - totalPnl
+        // costPerShare = totalCost / shares
+        var shares = dto.CurrentMarketValue / latestNav;
+        var totalCost = dto.CurrentMarketValue - dto.TotalPnl;
+        var costPerShare = shares != 0 ? totalCost / shares : 0m;
 
         var holding = new Holding
         {
+            AccountId = dto.AccountId,
             FundCode = dto.FundCode,
-            PortfolioId = dto.PortfolioId,
             FirstBuyDate = dto.FirstBuyDate,
-            TargetMarketValue = dto.TargetMarketValue,
-            TolerancePct = dto.TolerancePct,
-            InitialSnapshotShares = dto.InitialSnapshot.Shares,
-            InitialSnapshotCostPerShare = dto.InitialSnapshot.CostPerShare,
-            InitialSnapshotDate = dto.InitialSnapshot.Date,
-            CumulativeDividend = 0m
+            InitialSnapshotShares = shares,
+            InitialSnapshotCostPerShare = costPerShare,
+            InitialSnapshotDate = DateTime.Today,
+            CumulativeDividend = 0m,
+            CurrentMarketValue = dto.CurrentMarketValue,
+            TotalPnl = dto.TotalPnl,
+            UpdatedAt = DateTime.UtcNow
         };
 
         _db.Holdings.Add(holding);
@@ -101,9 +122,24 @@ public class HoldingsController : ControllerBase
         var holding = await _db.Holdings.FirstOrDefaultAsync(h => h.Id == id, ct);
         if (holding == null) return NotFound();
 
-        holding.FirstBuyDate = dto.FirstBuyDate;
-        holding.TargetMarketValue = dto.TargetMarketValue;
-        holding.TolerancePct = dto.TolerancePct;
+        var fund = await _db.Funds.FirstOrDefaultAsync(f => f.Code == holding.FundCode, ct);
+        if (fund == null || fund.LatestNav <= 0)
+        {
+            return BadRequest(new { message = "基金净值缺失，无法反推" });
+        }
+
+        // 反推 shares/costPerShare
+        var shares = dto.CurrentMarketValue / fund.LatestNav;
+        var totalCost = dto.CurrentMarketValue - dto.TotalPnl;
+        var costPerShare = shares != 0 ? totalCost / shares : 0m;
+
+        holding.InitialSnapshotShares = shares;
+        holding.InitialSnapshotCostPerShare = costPerShare;
+        holding.InitialSnapshotDate = DateTime.Today;
+        holding.CurrentMarketValue = dto.CurrentMarketValue;
+        holding.TotalPnl = dto.TotalPnl;
+        holding.UpdatedAt = DateTime.UtcNow;
+
         await _db.SaveChangesAsync(ct);
         return NoContent();
     }
@@ -119,35 +155,18 @@ public class HoldingsController : ControllerBase
         return NoContent();
     }
 
-    // Task 2.5: BasePosition 设置端点
-    [HttpPut("{id:long}/base-position")]
-    public async Task<IActionResult> UpdateBasePosition(long id, [FromBody] UpdateBasePositionDto dto, CancellationToken ct)
-    {
-        if (dto.TolerancePct < 0 || dto.TolerancePct > 1)
-        {
-            return BadRequest(new { message = "tolerance_pct 必须在 [0, 1] 区间" });
-        }
-
-        var holding = await _db.Holdings.FirstOrDefaultAsync(h => h.Id == id, ct);
-        if (holding == null) return NotFound();
-
-        holding.TargetMarketValue = dto.TargetMarketValue;
-        holding.TolerancePct = dto.TolerancePct;
-        await _db.SaveChangesAsync(ct);
-        return NoContent();
-    }
-
     private static HoldingDto ToDto(Holding h) => new()
     {
         Id = h.Id,
+        AccountId = h.AccountId,
         FundCode = h.FundCode,
-        PortfolioId = h.PortfolioId,
         FirstBuyDate = h.FirstBuyDate,
-        TargetMarketValue = h.TargetMarketValue,
-        TolerancePct = h.TolerancePct,
         InitialSnapshotShares = h.InitialSnapshotShares,
         InitialSnapshotCostPerShare = h.InitialSnapshotCostPerShare,
         InitialSnapshotDate = h.InitialSnapshotDate,
-        CumulativeDividend = h.CumulativeDividend
+        CumulativeDividend = h.CumulativeDividend,
+        CurrentMarketValue = h.CurrentMarketValue,
+        TotalPnl = h.TotalPnl,
+        UpdatedAt = h.UpdatedAt
     };
 }

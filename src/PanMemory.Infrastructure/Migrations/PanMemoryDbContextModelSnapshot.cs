@@ -236,58 +236,9 @@ namespace PanMemory.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)");
 
-                    b.Property<string>("Type")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("varchar(20)");
-
                     b.HasKey("Id");
 
                     b.ToTable("accounts", (string)null);
-                });
-
-            modelBuilder.Entity("PanMemory.Domain.Entities.Alert", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("created_at");
-
-                    b.Property<decimal>("CurrentValue")
-                        .HasPrecision(12, 2)
-                        .HasColumnType("decimal(12,2)");
-
-                    b.Property<decimal>("DeviationPct")
-                        .HasPrecision(6, 2)
-                        .HasColumnType("decimal(6,2)");
-
-                    b.Property<long>("HoldingId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("holding_id");
-
-                    b.Property<DateTime?>("ReadAt")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("read_at");
-
-                    b.Property<decimal>("Threshold")
-                        .HasPrecision(12, 2)
-                        .HasColumnType("decimal(12,2)");
-
-                    b.Property<string>("Type")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("varchar(20)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("HoldingId");
-
-                    b.ToTable("alerts", (string)null);
                 });
 
             modelBuilder.Entity("PanMemory.Domain.Entities.Fund", b =>
@@ -337,10 +288,19 @@ namespace PanMemory.Infrastructure.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
 
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("account_id");
+
                     b.Property<decimal>("CumulativeDividend")
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)")
                         .HasColumnName("cumulative_dividend");
+
+                    b.Property<decimal>("CurrentMarketValue")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)")
+                        .HasColumnName("current_market_value");
 
                     b.Property<DateTime>("FirstBuyDate")
                         .HasColumnType("datetime(6)")
@@ -366,25 +326,21 @@ namespace PanMemory.Infrastructure.Migrations
                         .HasColumnType("decimal(18,4)")
                         .HasColumnName("initial_snapshot_shares");
 
-                    b.Property<long>("PortfolioId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("portfolio_id");
-
-                    b.Property<decimal>("TargetMarketValue")
+                    b.Property<decimal>("TotalPnl")
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)")
-                        .HasColumnName("target_market_value");
+                        .HasColumnName("total_pnl");
 
-                    b.Property<decimal>("TolerancePct")
-                        .HasPrecision(6, 2)
-                        .HasColumnType("decimal(6,2)")
-                        .HasColumnName("tolerance_pct");
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("updated_at");
 
                     b.HasKey("Id");
 
                     b.HasIndex("FundCode");
 
-                    b.HasIndex("PortfolioId");
+                    b.HasIndex("AccountId", "FundCode")
+                        .IsUnique();
 
                     b.ToTable("holdings", (string)null);
                 });
@@ -418,38 +374,6 @@ namespace PanMemory.Infrastructure.Migrations
                     b.HasKey("FundCode", "Date");
 
                     b.ToTable("nav_history", (string)null);
-                });
-
-            modelBuilder.Entity("PanMemory.Domain.Entities.Portfolio", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
-
-                    b.Property<long>("AccountId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("account_id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("Description")
-                        .HasMaxLength(500)
-                        .HasColumnType("varchar(500)");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("varchar(100)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AccountId");
-
-                    b.ToTable("portfolios", (string)null);
                 });
 
             modelBuilder.Entity("PanMemory.Domain.Entities.Transaction", b =>
@@ -497,45 +421,6 @@ namespace PanMemory.Infrastructure.Migrations
                     b.HasIndex("HoldingId");
 
                     b.ToTable("transactions", (string)null);
-                });
-
-            modelBuilder.Entity("PanMemory.Domain.Entities.WebhookConfig", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("created_at");
-
-                    b.Property<bool>("Enabled")
-                        .HasColumnType("tinyint(1)");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("varchar(100)");
-
-                    b.Property<string>("Platform")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("varchar(20)");
-
-                    b.Property<string>("Secret")
-                        .HasMaxLength(200)
-                        .HasColumnType("varchar(200)");
-
-                    b.Property<string>("Url")
-                        .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("varchar(500)");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("webhook_configs", (string)null);
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
@@ -589,34 +474,23 @@ namespace PanMemory.Infrastructure.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("PanMemory.Domain.Entities.Alert", b =>
-                {
-                    b.HasOne("PanMemory.Domain.Entities.Holding", "Holding")
-                        .WithMany()
-                        .HasForeignKey("HoldingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Holding");
-                });
-
             modelBuilder.Entity("PanMemory.Domain.Entities.Holding", b =>
                 {
+                    b.HasOne("PanMemory.Domain.Entities.Account", "Account")
+                        .WithMany("Holdings")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("PanMemory.Domain.Entities.Fund", "Fund")
                         .WithMany()
                         .HasForeignKey("FundCode")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("PanMemory.Domain.Entities.Portfolio", "Portfolio")
-                        .WithMany()
-                        .HasForeignKey("PortfolioId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                    b.Navigation("Account");
 
                     b.Navigation("Fund");
-
-                    b.Navigation("Portfolio");
                 });
 
             modelBuilder.Entity("PanMemory.Domain.Entities.NavHistory", b =>
@@ -630,17 +504,6 @@ namespace PanMemory.Infrastructure.Migrations
                     b.Navigation("Fund");
                 });
 
-            modelBuilder.Entity("PanMemory.Domain.Entities.Portfolio", b =>
-                {
-                    b.HasOne("PanMemory.Domain.Entities.Account", "Account")
-                        .WithMany()
-                        .HasForeignKey("AccountId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Account");
-                });
-
             modelBuilder.Entity("PanMemory.Domain.Entities.Transaction", b =>
                 {
                     b.HasOne("PanMemory.Domain.Entities.Holding", "Holding")
@@ -650,6 +513,11 @@ namespace PanMemory.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Holding");
+                });
+
+            modelBuilder.Entity("PanMemory.Domain.Entities.Account", b =>
+                {
+                    b.Navigation("Holdings");
                 });
 
             modelBuilder.Entity("PanMemory.Domain.Entities.Holding", b =>

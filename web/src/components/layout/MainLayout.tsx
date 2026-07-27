@@ -28,11 +28,8 @@ export function MainLayout() {
             <NavLink to="/" className="font-semibold hover:text-primary">
               持仓
             </NavLink>
-            <NavLink to="/accounts" className="hover:text-primary">
+            <NavLink to="/accounts" className="font-semibold hover:text-primary">
               账户
-            </NavLink>
-            <NavLink to="/settings/webhook" className="hover:text-primary">
-              通知设置
             </NavLink>
           </nav>
           <div className="ml-auto">

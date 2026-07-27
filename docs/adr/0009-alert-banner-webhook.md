@@ -1,6 +1,6 @@
 # ADR-0009: 补仓/止盈提示 = 应用内 Banner + IM Webhook
 
-- **状态**: Accepted
+- **状态**: SUPERSEDED（底仓/容差带概念已移除，Alert/Webhook 系统整体删除，2026-07-28。详见 [ADR-0012](0012-remove-base-position.md)）
 - **日期**: 2026-07-27
 - **决策者**: Lance
 

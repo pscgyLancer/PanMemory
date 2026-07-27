@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using PanMemory.Domain.Services;
 using PanMemory.Infrastructure.BackgroundServices;
+using PanMemory.Infrastructure.Clients;
 using PanMemory.Infrastructure.Data;
 using PanMemory.Infrastructure.Services;
 using Serilog;
@@ -36,8 +37,10 @@ builder.Services.ConfigureApplicationCookie(options =>
 {
     options.Cookie.Name = "panmemory_auth";
     options.Cookie.HttpOnly = true;
-    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-    options.Cookie.SameSite = SameSiteMode.Strict;
+    // ponytail: dev 环境用 HTTP，若 SecurePolicy=Always 浏览器不回传 Cookie → 401。生产部署 HTTPS 后改回 Always。
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.None : CookieSecurePolicy.Always;
+    // ponytail: dev 环境前端 5174 → 后端 5000 跨端口，SameSite=Strict 会丢 Cookie。生产同源后改回 Strict。
+    options.Cookie.SameSite = builder.Environment.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.Strict;
     options.ExpireTimeSpan = TimeSpan.FromDays(7);
     options.SlidingExpiration = true;
     options.LoginPath = "/login";
@@ -59,20 +62,22 @@ builder.Services.ConfigureApplicationCookie(options =>
 builder.Services.AddScoped<IHoldingDerivationService, HoldingDerivationService>();
 builder.Services.AddHttpClient<IWorkdayCalendar, NagerDateWorkdayCalendar>();
 
-// Alert 引擎 & Webhook 通知
-builder.Services.AddScoped<IAlertEngine, AlertEngine>();
-builder.Services.AddScoped<IWebhookNotifier, WebhookNotifier>();
-builder.Services.AddHttpClient("webhook", c =>
-{
-    c.Timeout = TimeSpan.FromSeconds(5);
-});
+// 东方财富基金净值客户端 & 同步服务
+builder.Services.AddHttpClient<IFundNavClient, EastMoneyFundNavClient>();
+builder.Services.AddScoped<IFundSyncService, FundSyncService>();
 
 // BackgroundService 调度
 builder.Services.AddHostedService<FundSyncBackgroundService>();
-builder.Services.AddHostedService<AlertCheckBackgroundService>();
 
 // Add services to the container.
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        // 接受 camelCase 输入（前端发送 { name, type }）
+        options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
+        // 枚举反序列化忽略大小写（"alipay" 也能匹配 Alipay）
+        options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(allowIntegerValues: false));
+    });
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 

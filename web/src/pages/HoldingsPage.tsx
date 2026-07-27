@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ChevronDownIcon,
@@ -8,17 +8,19 @@ import {
   PlusCircleIcon,
   Trash2Icon,
   InfoIcon,
+  Settings2Icon,
+  CheckIcon,
 } from 'lucide-react'
 import {
   useAccounts,
   useHoldings,
   useHoldingsCurrent,
-  usePortfolios,
   useUnreadAlerts,
   useMarkAlertRead,
   useDeleteHolding,
+  useFunds,
 } from '@/hooks/queries'
-import type { HoldingView } from '@/types/api'
+import type { Fund, HoldingView } from '@/types/api'
 import {
   Card,
   CardContent,
@@ -34,19 +36,13 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -55,46 +51,140 @@ import {
   formatPercent,
   colorClass,
 } from '@/lib/format'
-import { showSuccess, showApiError, showError } from '@/lib/toast'
+import { showSuccess, showApiError } from '@/lib/toast'
 import { ApiError } from '@/lib/api'
 
+// ============ 列定义 ============
+
+type Row = {
+  holdingId: number
+  accountId: number
+  accountName: string
+  fundCode: string
+  fundName: string
+  latestNav?: number
+  currentMarketValue: number
+  pnlTotal: number
+  pnlTotalPct: number
+  pnlToday: number
+  pnlTodayPct: number
+  currentShares: number
+  currentCost: number
+  costPerShare?: number
+  holdingDays: number
+  firstBuyDate: string
+}
+
 type SortKey =
-  | 'fundName'
+  | 'accountName'
   | 'fundCode'
-  | 'target'
+  | 'fundName'
+  | 'latestNav'
   | 'currentMarketValue'
-  | 'yesterdayMarketValue'
-  | 'currentShares'
+  | 'pnlTotal'
+  | 'pnlTotalPct'
+  | 'pnlToday'
   | 'pnlTodayPct'
-  | 'firstBuyDate'
+  | 'currentShares'
+  | 'costPerShare'
   | 'holdingDays'
-  | 'latestTransactionDate'
-  | 'transactionCount'
+  | 'firstBuyDate'
 
 type SortDir = 'asc' | 'desc'
 
+interface ColumnConfig {
+  key: Exclude<SortKey, never>
+  label: string
+  visible: boolean
+  sortable: boolean
+}
+
+// 所有可选列（顺序即展示顺序）
+const ALL_COLUMNS: ColumnConfig[] = [
+  { key: 'accountName', label: '账户', visible: true, sortable: true },
+  { key: 'fundCode', label: '基金代码', visible: true, sortable: true },
+  { key: 'fundName', label: '基金名称', visible: true, sortable: true },
+  { key: 'latestNav', label: '最新净值', visible: true, sortable: true },
+  { key: 'currentMarketValue', label: '持有金额', visible: true, sortable: true },
+  { key: 'pnlTotal', label: '持有收益', visible: true, sortable: true },
+  { key: 'pnlTotalPct', label: '总涨跌%', visible: true, sortable: true },
+  { key: 'pnlToday', label: '今日涨跌', visible: true, sortable: true },
+  { key: 'pnlTodayPct', label: '今日涨跌%', visible: false, sortable: true },
+  { key: 'currentShares', label: '持有份额', visible: false, sortable: true },
+  { key: 'costPerShare', label: '成本单价', visible: false, sortable: true },
+  { key: 'holdingDays', label: '持有天数', visible: false, sortable: true },
+  { key: 'firstBuyDate', label: '买入日期', visible: false, sortable: true },
+]
+
+const COLUMNS_STORAGE_KEY = 'panmemory-columns'
+
+function loadVisibleColumns(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLUMNS_STORAGE_KEY)
+    if (!raw) {
+      return new Set(ALL_COLUMNS.filter((c) => c.visible).map((c) => c.key))
+    }
+    const parsed = JSON.parse(raw) as string[]
+    if (!Array.isArray(parsed)) {
+      return new Set(ALL_COLUMNS.filter((c) => c.visible).map((c) => c.key))
+    }
+    // 过滤合法 key
+    const valid = parsed.filter((k) =>
+      ALL_COLUMNS.some((c) => c.key === k),
+    )
+    if (valid.length === 0) {
+      return new Set(ALL_COLUMNS.filter((c) => c.visible).map((c) => c.key))
+    }
+    return new Set(valid)
+  } catch {
+    return new Set(ALL_COLUMNS.filter((c) => c.visible).map((c) => c.key))
+  }
+}
+
+function saveVisibleColumns(set: Set<string>) {
+  try {
+    localStorage.setItem(
+      COLUMNS_STORAGE_KEY,
+      JSON.stringify(Array.from(set)),
+    )
+  } catch {
+    // ignore
+  }
+}
+
+// ============ 页面 ============
+
 export function HoldingsPage() {
   const navigate = useNavigate()
-  const [accountId, setAccountId] = useState<string>('all')
-  const [portfolioId, setPortfolioId] = useState<string>('all')
   const [sortKey, setSortKey] = useState<SortKey>('currentMarketValue')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
-
-  // 账户 / 组合
-  const accountsQuery = useAccounts()
-  const portfoliosQuery = usePortfolios(
-    accountId !== 'all' ? Number(accountId) : undefined,
+  const [accountFilter, setAccountFilter] = useState<string>('all')
+  const [visibleCols, setVisibleCols] = useState<Set<string>>(() =>
+    loadVisibleColumns(),
   )
 
-  // 持仓列表（按 portfolio 筛选）
-  const holdingsQuery = useHoldings(
-    portfolioId !== 'all' ? Number(portfolioId) : undefined,
-  )
+  useEffect(() => {
+    saveVisibleColumns(visibleCols)
+  }, [visibleCols])
+
+  // 持仓列表
+  const holdingsQuery = useHoldings()
   const holdings = holdingsQuery.data ?? []
   const holdingIds = useMemo(
     () => holdings.map((h) => h.id),
     [holdingsQuery.data],
   )
+
+  // 账户
+  const accountsQuery = useAccounts()
+  const accounts = accountsQuery.data ?? []
+  const accountMap = useMemo(() => {
+    const m: Record<number, string> = {}
+    accounts.forEach((a) => {
+      m[a.id] = a.name
+    })
+    return m
+  }, [accounts])
 
   // 批量拉每个持仓的派生数据
   const currentQueries = useHoldingsCurrent(holdingIds)
@@ -102,100 +192,141 @@ export function HoldingsPage() {
     (q) => q.data,
   )
 
+  // 批量拉每个基金的最新净值
+  const fundCodes = useMemo(
+    () => Array.from(new Set(holdings.map((h) => h.fundCode))),
+    [holdingsQuery.data],
+  )
+  const fundQueries = useFunds(fundCodes)
+  const fundMap: Record<string, Fund | undefined> = useMemo(() => {
+    const m: Record<string, Fund | undefined> = {}
+    fundCodes.forEach((code, idx) => {
+      m[code] = fundQueries[idx]?.data
+    })
+    return m
+  }, [fundCodes, fundQueries])
+
   // Alert
   const alertsQuery = useUnreadAlerts()
   const markRead = useMarkAlertRead()
   const deleteHolding = useDeleteHolding()
 
-  // 聚合指标
+  // 构建行
+  const allRows: Row[] = useMemo(() => {
+    return (holdingsQuery.data ?? []).map((h, idx) => {
+      const v = currentViews[idx]
+      const fund = fundMap[h.fundCode]
+      const currentShares = v?.currentShares ?? 0
+      const currentCost = v?.currentCost ?? 0
+      const costPerShare =
+        currentShares > 0 ? currentCost / currentShares : undefined
+      return {
+        holdingId: h.id,
+        accountId: h.accountId,
+        accountName: v?.accountName ?? accountMap[h.accountId] ?? '—',
+        fundCode: h.fundCode,
+        fundName: v?.fundName ?? h.fundCode,
+        latestNav: fund?.latestNav,
+        currentMarketValue: v?.currentMarketValue ?? h.currentMarketValue,
+        pnlTotal: v?.pnlTotal ?? h.totalPnl,
+        pnlTotalPct: v?.pnlTotalPct ?? 0,
+        pnlToday: v?.pnlToday ?? 0,
+        pnlTodayPct: v?.pnlTodayPct ?? 0,
+        currentShares,
+        currentCost,
+        costPerShare,
+        holdingDays: v?.holdingDays ?? 0,
+        firstBuyDate: h.firstBuyDate,
+      }
+    })
+  }, [holdingsQuery.data, currentViews, fundMap, accountMap])
+
+  // 账户筛选
+  const filteredRows = useMemo(() => {
+    if (accountFilter === 'all') return allRows
+    const id = Number(accountFilter)
+    return allRows.filter((r) => r.accountId === id)
+  }, [allRows, accountFilter])
+
+  // 聚合指标（基于筛选后的行）
   const summary = useMemo(() => {
     let pnlToday = 0
     let pnlTotal = 0
-    let yesterdayMarketValue = 0
     let currentMarketValue = 0
-    for (const v of currentViews) {
-      if (!v) continue
-      pnlToday += v.pnlToday ?? 0
-      pnlTotal += v.pnlTotal ?? 0
-      currentMarketValue += v.currentMarketValue ?? 0
-      yesterdayMarketValue += v.currentMarketValue - (v.pnlToday ?? 0)
+    for (const r of filteredRows) {
+      pnlToday += r.pnlToday ?? 0
+      pnlTotal += r.pnlTotal ?? 0
+      currentMarketValue += r.currentMarketValue ?? 0
     }
+    const yesterdayMarketValue = currentMarketValue - pnlToday
     const pnlTodayPct =
       yesterdayMarketValue > 0 ? pnlToday / yesterdayMarketValue : 0
-    const pnlTotalPct =
-      currentMarketValue - pnlTotal > 0
-        ? pnlTotal / (currentMarketValue - pnlTotal)
-        : 0
     return {
+      currentMarketValue,
+      pnlTotal,
       pnlToday,
       pnlTodayPct,
-      pnlTotal,
-      pnlTotalPct,
     }
-  }, [currentViews])
+  }, [filteredRows])
 
+  // 排序
   const rows = useMemo(() => {
-    const list = (holdingsQuery.data ?? []).map((h, idx) => {
-      const v = currentViews[idx]
-      const yesterdayMarketValue = v
-        ? v.currentMarketValue - v.pnlToday
-        : undefined
-      return {
-        holding: h,
-        view: v,
-        yesterdayMarketValue,
-      }
-    })
-
+    const list = [...filteredRows]
     list.sort((a, b) => {
-      const aV = a.view
-      const bV = b.view
       let aVal: string | number = ''
       let bVal: string | number = ''
       switch (sortKey) {
-        case 'fundName':
-          aVal = aV?.fundName ?? ''
-          bVal = bV?.fundName ?? ''
+        case 'accountName':
+          aVal = a.accountName
+          bVal = b.accountName
           break
         case 'fundCode':
-          aVal = a.holding.fundCode
-          bVal = b.holding.fundCode
+          aVal = a.fundCode
+          bVal = b.fundCode
           break
-        case 'target':
-          aVal = a.holding.targetMarketValue
-          bVal = b.holding.targetMarketValue
+        case 'fundName':
+          aVal = a.fundName
+          bVal = b.fundName
+          break
+        case 'latestNav':
+          aVal = a.latestNav ?? 0
+          bVal = b.latestNav ?? 0
           break
         case 'currentMarketValue':
-          aVal = aV?.currentMarketValue ?? 0
-          bVal = bV?.currentMarketValue ?? 0
+          aVal = a.currentMarketValue
+          bVal = b.currentMarketValue
           break
-        case 'yesterdayMarketValue':
-          aVal = a.yesterdayMarketValue ?? 0
-          bVal = b.yesterdayMarketValue ?? 0
+        case 'pnlTotal':
+          aVal = a.pnlTotal
+          bVal = b.pnlTotal
           break
-        case 'currentShares':
-          aVal = aV?.currentShares ?? 0
-          bVal = bV?.currentShares ?? 0
+        case 'pnlTotalPct':
+          aVal = a.pnlTotalPct
+          bVal = b.pnlTotalPct
+          break
+        case 'pnlToday':
+          aVal = a.pnlToday
+          bVal = b.pnlToday
           break
         case 'pnlTodayPct':
-          aVal = aV?.pnlTodayPct ?? 0
-          bVal = bV?.pnlTodayPct ?? 0
+          aVal = a.pnlTodayPct
+          bVal = b.pnlTodayPct
           break
-        case 'firstBuyDate':
-          aVal = a.holding.firstBuyDate
-          bVal = b.holding.firstBuyDate
+        case 'currentShares':
+          aVal = a.currentShares
+          bVal = b.currentShares
+          break
+        case 'costPerShare':
+          aVal = a.costPerShare ?? 0
+          bVal = b.costPerShare ?? 0
           break
         case 'holdingDays':
-          aVal = aV?.holdingDays ?? 0
-          bVal = bV?.holdingDays ?? 0
+          aVal = a.holdingDays
+          bVal = b.holdingDays
           break
-        case 'latestTransactionDate':
-          aVal = aV?.latestTransactionDate ?? ''
-          bVal = bV?.latestTransactionDate ?? ''
-          break
-        case 'transactionCount':
-          aVal = aV?.transactionCount ?? 0
-          bVal = bV?.transactionCount ?? 0
+        case 'firstBuyDate':
+          aVal = a.firstBuyDate
+          bVal = b.firstBuyDate
           break
       }
       if (aVal < bVal) return sortDir === 'asc' ? -1 : 1
@@ -203,7 +334,12 @@ export function HoldingsPage() {
       return 0
     })
     return list
-  }, [holdingsQuery.data, currentViews, sortKey, sortDir])
+  }, [filteredRows, sortKey, sortDir])
+
+  const visibleColumns = useMemo(
+    () => ALL_COLUMNS.filter((c) => visibleCols.has(c.key)),
+    [visibleCols],
+  )
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -212,6 +348,19 @@ export function HoldingsPage() {
       setSortKey(key)
       setSortDir('desc')
     }
+  }
+
+  const toggleColumn = (key: string) => {
+    setVisibleCols((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) {
+        // 至少保留一列
+        if (next.size > 1) next.delete(key)
+      } else {
+        next.add(key)
+      }
+      return next
+    })
   }
 
   const handleDelete = async (id: number) => {
@@ -232,8 +381,7 @@ export function HoldingsPage() {
     }
   }
 
-  const loading =
-    holdingsQuery.isLoading || accountsQuery.isLoading || portfoliosQuery.isLoading
+  const loading = holdingsQuery.isLoading
   const hasCurrentError = currentQueries.some(
     (q) => q.isError && !(q.error instanceof ApiError && q.error.status === 404),
   )
@@ -276,33 +424,19 @@ export function HoldingsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-sm text-muted-foreground">
-              当日盈亏
+              总市值
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className={`text-xl font-semibold ${colorClass(summary.pnlToday)}`}>
-              {formatCurrency(summary.pnlToday)}
+            <div className="text-xl font-semibold">
+              {formatCurrency(summary.currentMarketValue)}
             </div>
           </CardContent>
         </Card>
         <Card>
           <CardHeader>
             <CardTitle className="text-sm text-muted-foreground">
-              当日涨幅
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div
-              className={`text-xl font-semibold ${colorClass(summary.pnlTodayPct)}`}
-            >
-              {formatPercent(summary.pnlTodayPct)}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">
-              累计盈亏
+              总收益
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -314,14 +448,26 @@ export function HoldingsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-sm text-muted-foreground">
-              累计涨幅
+              今日盈亏
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className={`text-xl font-semibold ${colorClass(summary.pnlToday)}`}>
+              {formatCurrency(summary.pnlToday)}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm text-muted-foreground">
+              今日盈亏%
             </CardTitle>
           </CardHeader>
           <CardContent>
             <div
-              className={`text-xl font-semibold ${colorClass(summary.pnlTotalPct)}`}
+              className={`text-xl font-semibold ${colorClass(summary.pnlTodayPct)}`}
             >
-              {formatPercent(summary.pnlTotalPct)}
+              {formatPercent(summary.pnlTodayPct)}
             </div>
           </CardContent>
         </Card>
@@ -329,43 +475,62 @@ export function HoldingsPage() {
 
       {/* 工具栏 */}
       <div className="flex flex-wrap items-center gap-2">
-        <Select
-          value={accountId}
-          onValueChange={(v) => {
-            setAccountId(String(v))
-            setPortfolioId('all')
-          }}
+        {/* 账户 Tab 切换 */}
+        <Tabs
+          value={accountFilter}
+          onValueChange={(v) => setAccountFilter(v as string)}
         >
-          <SelectTrigger className="w-[160px]">
-            <SelectValue placeholder="账户" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部账户</SelectItem>
-            {(accountsQuery.data ?? []).map((a) => (
-              <SelectItem key={a.id} value={String(a.id)}>
+          <TabsList>
+            <TabsTrigger value="all">全部</TabsTrigger>
+            {accounts.map((a) => (
+              <TabsTrigger key={a.id} value={String(a.id)}>
                 {a.name}
-              </SelectItem>
+              </TabsTrigger>
             ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={portfolioId}
-          onValueChange={(v) => setPortfolioId(String(v))}
-        >
-          <SelectTrigger className="w-[160px]">
-            <SelectValue placeholder="组合" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部组合</SelectItem>
-            {(portfoliosQuery.data ?? []).map((p) => (
-              <SelectItem key={p.id} value={String(p.id)}>
-                {p.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          </TabsList>
+        </Tabs>
+
         <div className="ml-auto flex items-center gap-2">
-          <Button onClick={() => navigate('/holdings/new')}>
+          {/* 列设置 */}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button variant="outline" size="sm" />
+              }
+            >
+              <Settings2Icon className="size-4" />
+              列设置
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              {ALL_COLUMNS.map((c) => {
+                const checked = visibleCols.has(c.key)
+                return (
+                  <DropdownMenuItem
+                    key={c.key}
+                    onClick={() => toggleColumn(c.key)}
+                  >
+                    <span
+                      className="flex size-4 items-center justify-center rounded-sm border"
+                      data-checked={checked}
+                    >
+                      {checked && <CheckIcon className="size-3" />}
+                    </span>
+                    {c.label}
+                  </DropdownMenuItem>
+                )
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Button
+            onClick={() =>
+              navigate(
+                accountFilter !== 'all'
+                  ? `/holdings/new?accountId=${accountFilter}`
+                  : '/holdings/new',
+              )
+            }
+          >
             <PlusIcon className="size-4" />
             新增持仓
           </Button>
@@ -387,111 +552,26 @@ export function HoldingsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <SortableHead
-                    label="基金名称"
-                    active={sortKey === 'fundName'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('fundName')}
-                  />
-                  <SortableHead
-                    label="基金代码"
-                    active={sortKey === 'fundCode'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('fundCode')}
-                  />
-                  <SortableHead
-                    label="底仓(元)"
-                    active={sortKey === 'target'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('target')}
-                  />
-                  <SortableHead
-                    label="当前持有(元)"
-                    active={sortKey === 'currentMarketValue'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('currentMarketValue')}
-                  />
-                  <SortableHead
-                    label="昨日持有(元)"
-                    active={sortKey === 'yesterdayMarketValue'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('yesterdayMarketValue')}
-                  />
-                  <SortableHead
-                    label="持有份额"
-                    active={sortKey === 'currentShares'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('currentShares')}
-                  />
-                  <SortableHead
-                    label="昨日涨跌"
-                    active={sortKey === 'pnlTodayPct'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('pnlTodayPct')}
-                  />
-                  <SortableHead
-                    label="买入日期"
-                    active={sortKey === 'firstBuyDate'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('firstBuyDate')}
-                  />
-                  <SortableHead
-                    label="持有天数"
-                    active={sortKey === 'holdingDays'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('holdingDays')}
-                  />
-                  <SortableHead
-                    label="最近操作"
-                    active={sortKey === 'latestTransactionDate'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('latestTransactionDate')}
-                  />
-                  <SortableHead
-                    label="操作次数"
-                    active={sortKey === 'transactionCount'}
-                    dir={sortDir}
-                    onClick={() => toggleSort('transactionCount')}
-                  />
+                  {visibleColumns.map((c) => (
+                    <SortableHead
+                      key={c.key}
+                      label={c.label}
+                      active={sortKey === c.key}
+                      dir={sortDir}
+                      onClick={() => toggleSort(c.key)}
+                    />
+                  ))}
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map(({ holding, view }) => (
-                  <TableRow key={holding.id}>
-                    <TableCell>{view?.fundName ?? holding.fundCode}</TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {holding.fundCode}
-                    </TableCell>
-                    <TableCell>
-                      {formatCurrency(holding.targetMarketValue)}
-                    </TableCell>
-                    <TableCell>
-                      {view ? formatCurrency(view.currentMarketValue) : '—'}
-                    </TableCell>
-                    <TableCell>
-                      {view
-                        ? formatCurrency(
-                            view.currentMarketValue - view.pnlToday,
-                          )
-                        : '—'}
-                    </TableCell>
-                    <TableCell>
-                      {view ? formatNumber(view.currentShares, 2) : '—'}
-                    </TableCell>
-                    <TableCell>
-                      <span
-                        className={colorClass(view?.pnlTodayPct)}
-                      >
-                        {view ? formatPercent(view.pnlTodayPct) : '—'}
-                      </span>
-                    </TableCell>
-                    <TableCell>{holding.firstBuyDate}</TableCell>
-                    <TableCell>{view?.holdingDays ?? '—'}</TableCell>
-                    <TableCell>
-                      {view?.latestTransactionDate ?? '—'}
-                    </TableCell>
-                    <TableCell>{view?.transactionCount ?? '—'}</TableCell>
+                {rows.map((r) => (
+                  <TableRow key={r.holdingId}>
+                    {visibleColumns.map((c) => (
+                      <TableCell key={c.key}>
+                        {renderCell(c.key, r)}
+                      </TableCell>
+                    ))}
                     <TableCell className="text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger
@@ -504,7 +584,7 @@ export function HoldingsPage() {
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem
                             onClick={() =>
-                              navigate(`/holdings/${holding.id}/edit`)
+                              navigate(`/holdings/${r.holdingId}/edit`)
                             }
                           >
                             <PencilIcon className="size-4" />
@@ -513,7 +593,7 @@ export function HoldingsPage() {
                           <DropdownMenuItem
                             onClick={() =>
                               navigate(
-                                `/holdings/${holding.id}/transactions/new`,
+                                `/holdings/${r.holdingId}/transactions/new`,
                               )
                             }
                           >
@@ -522,23 +602,19 @@ export function HoldingsPage() {
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onClick={() => {
-                              if (!view) {
-                                showError('暂无详情数据')
-                                return
-                              }
                               alert(
                                 [
-                                  `基金：${view.fundName} (${holding.fundCode})`,
-                                  `当前市值：${formatCurrency(view.currentMarketValue)}`,
-                                  `持仓份额：${formatNumber(view.currentShares, 2)}`,
-                                  `当前成本：${formatCurrency(view.currentCost)}`,
-                                  `当日盈亏：${formatCurrency(view.pnlToday)} (${formatPercent(view.pnlTodayPct)})`,
-                                  `累计盈亏：${formatCurrency(view.pnlTotal)} (${formatPercent(view.pnlTotalPct)})`,
-                                  `底仓目标：${formatCurrency(view.basePosition.target)}`,
-                                  `底仓区间：${formatCurrency(view.basePosition.lowerBound)} ~ ${formatCurrency(view.basePosition.upperBound)}`,
-                                  `状态：${view.basePosition.status}`,
-                                  `买入日期：${holding.firstBuyDate}`,
-                                  `持有天数：${view.holdingDays}`,
+                                  `账户：${r.accountName}`,
+                                  `基金：${r.fundName} (${r.fundCode})`,
+                                  `最新净值：${r.latestNav != null ? formatNumber(r.latestNav, 4) : '—'}`,
+                                  `持有金额：${formatCurrency(r.currentMarketValue)}`,
+                                  `持有份额：${formatNumber(r.currentShares, 2)}`,
+                                  `当前成本：${formatCurrency(r.currentCost)}`,
+                                  `成本单价：${r.costPerShare != null ? formatNumber(r.costPerShare, 4) : '—'}`,
+                                  `今日盈亏：${formatCurrency(r.pnlToday)} (${formatPercent(r.pnlTodayPct)})`,
+                                  `累计盈亏：${formatCurrency(r.pnlTotal)} (${formatPercent(r.pnlTotalPct)})`,
+                                  `买入日期：${r.firstBuyDate}`,
+                                  `持有天数：${r.holdingDays}`,
                                 ].join('\n'),
                               )
                             }}
@@ -549,7 +625,7 @@ export function HoldingsPage() {
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
                             variant="destructive"
-                            onClick={() => handleDelete(holding.id)}
+                            onClick={() => handleDelete(r.holdingId)}
                           >
                             <Trash2Icon className="size-4" />
                             删除
@@ -571,6 +647,53 @@ export function HoldingsPage() {
       </Card>
     </div>
   )
+}
+
+function renderCell(key: SortKey, r: Row) {
+  switch (key) {
+    case 'accountName':
+      return <span className="text-xs">{r.accountName}</span>
+    case 'fundCode':
+      return <span className="font-mono text-xs">{r.fundCode}</span>
+    case 'fundName':
+      return r.fundName
+    case 'latestNav':
+      return r.latestNav != null ? formatNumber(r.latestNav, 4) : '—'
+    case 'currentMarketValue':
+      return formatCurrency(r.currentMarketValue)
+    case 'pnlTotal':
+      return (
+        <span className={colorClass(r.pnlTotal)}>
+          {formatCurrency(r.pnlTotal)}
+        </span>
+      )
+    case 'pnlTotalPct':
+      return (
+        <span className={colorClass(r.pnlTotalPct)}>
+          {formatPercent(r.pnlTotalPct)}
+        </span>
+      )
+    case 'pnlToday':
+      return (
+        <span className={colorClass(r.pnlToday)}>
+          {formatCurrency(r.pnlToday)}
+        </span>
+      )
+    case 'pnlTodayPct':
+      return (
+        <span className={colorClass(r.pnlTodayPct)}>
+          {formatPercent(r.pnlTodayPct)}
+        </span>
+      )
+    case 'currentShares':
+      return formatNumber(r.currentShares, 2)
+    case 'costPerShare':
+      return r.costPerShare != null ? formatNumber(r.costPerShare, 4) : '—'
+    case 'holdingDays':
+      return r.holdingDays
+    case 'firstBuyDate':
+      return r.firstBuyDate
+  }
 }
 
 function SortableHead({

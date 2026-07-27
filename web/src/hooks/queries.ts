@@ -11,11 +11,8 @@ import type {
   Fund,
   Holding,
   HoldingView,
-  Portfolio,
   Transaction,
   TransactionType,
-  WebhookConfig,
-  WebhookPlatform,
 } from '@/types/api'
 
 // ============ Auth ============
@@ -52,23 +49,22 @@ export function useAccounts() {
 export function useCreateAccount() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: { name: string; type: Account['type'] }) =>
-      api.post<Account>('/accounts', body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['accounts'] }),
+    mutationFn: (body: { name: string }) => api.post<Account>('/accounts', body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['accounts'] })
+    },
   })
 }
 
 export function useUpdateAccount() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({
-      id,
-      body,
-    }: {
-      id: number
-      body: { name: string; type: Account['type'] }
-    }) => api.put(`/accounts/${id}`, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['accounts'] }),
+    mutationFn: ({ id, body }: { id: number; body: { name: string } }) =>
+      api.put(`/accounts/${id}`, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['accounts'] })
+      qc.invalidateQueries({ queryKey: ['holdings'] })
+    },
   })
 }
 
@@ -78,52 +74,8 @@ export function useDeleteAccount() {
     mutationFn: (id: number) => api.delete(`/accounts/${id}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['accounts'] })
-      qc.invalidateQueries({ queryKey: ['portfolios'] })
+      qc.invalidateQueries({ queryKey: ['holdings'] })
     },
-  })
-}
-
-// ============ Portfolios ============
-
-export function usePortfolios(accountId?: number) {
-  const qs = accountId != null ? `?accountId=${accountId}` : ''
-  return useQuery({
-    queryKey: ['portfolios', accountId ?? 'all'],
-    queryFn: () => api.get<Portfolio[]>(`/portfolios${qs}`),
-  })
-}
-
-export function useCreatePortfolio() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (body: {
-      accountId: number
-      name: string
-      description?: string
-    }) => api.post<Portfolio>('/portfolios', body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['portfolios'] }),
-  })
-}
-
-export function useUpdatePortfolio() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      id,
-      body,
-    }: {
-      id: number
-      body: { name: string; description?: string }
-    }) => api.put(`/portfolios/${id}`, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['portfolios'] }),
-  })
-}
-
-export function useDeletePortfolio() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: number) => api.delete(`/portfolios/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['portfolios'] }),
   })
 }
 
@@ -145,13 +97,23 @@ export function useFund(code: string) {
   })
 }
 
+// 批量查询多个基金代码的派生数据（最新净值等）
+export function useFunds(codes: string[]) {
+  return useQueries({
+    queries: codes.map((code) => ({
+      queryKey: ['funds', code] as const,
+      queryFn: () => api.get<Fund>(`/funds/${code}`),
+      enabled: !!code,
+    })),
+  })
+}
+
 // ============ Holdings ============
 
-export function useHoldings(portfolioId?: number) {
-  const qs = portfolioId != null ? `?portfolioId=${portfolioId}` : ''
+export function useHoldings() {
   return useQuery({
-    queryKey: ['holdings', portfolioId ?? 'all'],
-    queryFn: () => api.get<Holding[]>(`/holdings${qs}`),
+    queryKey: ['holdings', 'all'],
+    queryFn: () => api.get<Holding[]>('/holdings'),
     refetchInterval: 30_000,
   })
 }
@@ -188,16 +150,10 @@ export function useCreateHolding() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: {
+      accountId: number
       fundCode: string
-      portfolioId: number
-      firstBuyDate: string
-      targetMarketValue: number
-      tolerancePct: number
-      initialSnapshot: {
-        shares: number
-        costPerShare: number
-        date: string
-      }
+      currentMarketValue: number
+      totalPnl: number
     }) => api.post<Holding>('/holdings', body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['holdings'] })
@@ -214,9 +170,8 @@ export function useUpdateHolding() {
     }: {
       id: number
       body: {
-        firstBuyDate: string
-        targetMarketValue: number
-        tolerancePct: number
+        currentMarketValue: number
+        totalPnl: number
       }
     }) => api.put(`/holdings/${id}`, body),
     onSuccess: (_data, vars) => {
@@ -234,23 +189,6 @@ export function useDeleteHolding() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['holdings'] })
       qc.invalidateQueries({ queryKey: ['alerts'] })
-    },
-  })
-}
-
-export function useUpdateBasePosition() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      id,
-      body,
-    }: {
-      id: number
-      body: { targetMarketValue: number; tolerancePct: number }
-    }) => api.put(`/holdings/${id}/base-position`, body),
-    onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ['holdings', 'current', vars.id] })
-      qc.invalidateQueries({ queryKey: ['holdings'] })
     },
   })
 }
@@ -326,66 +264,5 @@ export function useMarkAlertRead() {
   return useMutation({
     mutationFn: (id: number) => api.post(`/alerts/${id}/read`, undefined),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
-  })
-}
-
-// ============ Webhooks ============
-
-export function useWebhooks() {
-  return useQuery({
-    queryKey: ['webhooks'],
-    queryFn: () => api.get<WebhookConfig[]>('/webhooks'),
-  })
-}
-
-export function useCreateWebhook() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (body: {
-      name: string
-      url: string
-      secret?: string
-      platform: WebhookPlatform
-      enabled: boolean
-    }) => api.post<WebhookConfig>('/webhooks', body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['webhooks'] }),
-  })
-}
-
-export function useUpdateWebhook() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      id,
-      body,
-    }: {
-      id: number
-      body: {
-        name: string
-        url: string
-        secret?: string
-        platform: WebhookPlatform
-        enabled: boolean
-      }
-    }) => api.put(`/webhooks/${id}`, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['webhooks'] }),
-  })
-}
-
-export function useDeleteWebhook() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: number) => api.delete(`/webhooks/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['webhooks'] }),
-  })
-}
-
-export function useTestWebhook() {
-  return useMutation({
-    mutationFn: (id: number) =>
-      api.post<{ success?: boolean; message?: string }>(
-        `/webhooks/${id}/test`,
-        undefined,
-      ),
   })
 }

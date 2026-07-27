@@ -7,21 +7,20 @@ using PanMemory.Infrastructure.Services;
 namespace PanMemory.Infrastructure.BackgroundServices;
 
 /// <summary>
-/// 工作日 9:30 / 11:30 / 14:30 抓实时估值，15:30 抓当日净值。
+/// 工作日 19:00 抓收盘净值（fundgz 实时估值接口已于 2026-07-21 下线，盘中估值调度移除）。
 /// 每分钟轮询当前时间，命中触发时点窗口（5 分钟内）且当日未触发过则执行一次。
 /// </summary>
 public class FundSyncBackgroundService : BackgroundService
 {
-    // 调度时点：9:30, 11:30, 14:30, 15:30（仅工作日）
-    private static readonly int[] SyncHours = { 9, 11, 14, 15 };
-    private static readonly int[] SyncMinutes = { 30, 30, 30, 30 };
+    private const int TriggerHour = 19;
+    private const int TriggerMinute = 0;
 
     private readonly IServiceProvider _sp;
     private readonly IWorkdayCalendar _calendar;
     private readonly ILogger<FundSyncBackgroundService> _logger;
 
     private int _lastTriggeredDate = -1;
-    private readonly HashSet<int> _triggeredToday = new();
+    private bool _triggered;
 
     public FundSyncBackgroundService(IServiceProvider sp,
         IWorkdayCalendar calendar,
@@ -44,37 +43,20 @@ public class FundSyncBackgroundService : BackgroundService
                 // 每日清零
                 if (now.DayOfYear != _lastTriggeredDate)
                 {
-                    _triggeredToday.Clear();
+                    _triggered = false;
                     _lastTriggeredDate = now.DayOfYear;
                 }
 
-                if (_calendar.IsWorkday(now))
+                if (_calendar.IsWorkday(now) && !_triggered)
                 {
-                    for (int i = 0; i < SyncHours.Length; i++)
+                    var triggerTime = new DateTime(now.Year, now.Month, now.Day, TriggerHour, TriggerMinute, 0);
+                    if (now >= triggerTime && now < triggerTime.AddMinutes(5))
                     {
-                        if (_triggeredToday.Contains(i)) continue;
-
-                        var triggerTime = new DateTime(now.Year, now.Month, now.Day,
-                            SyncHours[i], SyncMinutes[i], 0);
-
-                        if (now >= triggerTime && now < triggerTime.AddMinutes(5))
-                        {
-                            using var scope = _sp.CreateScope();
-                            var syncSvc = scope.ServiceProvider.GetRequiredService<IFundSyncService>();
-
-                            // 15:30 调用 SyncDailyNavAsync，其他调用 SyncEstimationAsync
-                            if (SyncHours[i] == 15)
-                            {
-                                await syncSvc.SyncDailyNavAsync(stoppingToken);
-                            }
-                            else
-                            {
-                                await syncSvc.SyncEstimationAsync(stoppingToken);
-                            }
-
-                            _triggeredToday.Add(i);
-                            _logger.LogInformation("FundSync triggered at {Time} (slot {Slot})", triggerTime, i);
-                        }
+                        using var scope = _sp.CreateScope();
+                        var syncSvc = scope.ServiceProvider.GetRequiredService<IFundSyncService>();
+                        await syncSvc.SyncDailyNavAsync(stoppingToken);
+                        _triggered = true;
+                        _logger.LogInformation("FundSync triggered at {Time}", triggerTime);
                     }
                 }
             }

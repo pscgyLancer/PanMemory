@@ -3,7 +3,11 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useNavigate, useParams } from 'react-router-dom'
-import { useHolding, useUpdateHolding, usePortfolios, useAccounts } from '@/hooks/queries'
+import {
+  useAccounts,
+  useHolding,
+  useUpdateHolding,
+} from '@/hooks/queries'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,12 +20,8 @@ import {
 import { showSuccess, showApiError, showError } from '@/lib/toast'
 
 const schema = z.object({
-  firstBuyDate: z.string().min(1, '请选择买入日期'),
-  targetMarketValue: z.coerce.number().positive('目标市值必须大于 0'),
-  tolerancePct: z.coerce
-    .number()
-    .min(0, '容差百分比 ≥ 0')
-    .max(1, '容差百分比 ≤ 1'),
+  currentMarketValue: z.coerce.number().min(0, '持有金额 ≥ 0'),
+  totalPnl: z.coerce.number(),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -31,9 +31,13 @@ export function EditHoldingPage() {
   const holdingId = id ? Number(id) : NaN
   const navigate = useNavigate()
   const holdingQuery = useHolding(Number.isNaN(holdingId) ? undefined : holdingId)
-  const updateMutation = useUpdateHolding()
   const accountsQuery = useAccounts()
-  const portfoliosQuery = usePortfolios()
+  const updateMutation = useUpdateHolding()
+
+  const accountName = (() => {
+    const acc = accountsQuery.data?.find((a) => a.id === holdingQuery.data?.accountId)
+    return acc?.name ?? '—'
+  })()
 
   const {
     register,
@@ -47,9 +51,8 @@ export function EditHoldingPage() {
   useEffect(() => {
     if (holdingQuery.data) {
       reset({
-        firstBuyDate: holdingQuery.data.firstBuyDate,
-        targetMarketValue: holdingQuery.data.targetMarketValue,
-        tolerancePct: holdingQuery.data.tolerancePct,
+        currentMarketValue: holdingQuery.data.currentMarketValue,
+        totalPnl: holdingQuery.data.totalPnl,
       })
     }
   }, [holdingQuery.data, reset])
@@ -73,17 +76,14 @@ export function EditHoldingPage() {
   }
 
   const holding = holdingQuery.data
-  const portfolio = (portfoliosQuery.data ?? []).find((p) => p.id === holding.portfolioId)
-  const account = (accountsQuery.data ?? []).find((a) => a.id === portfolio?.accountId)
 
   const onSubmit = async (values: FormValues) => {
     try {
       await updateMutation.mutateAsync({
         id: holdingId,
         body: {
-          firstBuyDate: values.firstBuyDate,
-          targetMarketValue: values.targetMarketValue,
-          tolerancePct: values.tolerancePct,
+          currentMarketValue: values.currentMarketValue,
+          totalPnl: values.totalPnl,
         },
       })
       showSuccess('已更新持仓')
@@ -100,65 +100,44 @@ export function EditHoldingPage() {
           <CardTitle>编辑持仓 #{holding.id}</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="mb-4 grid grid-cols-2 gap-2 text-sm">
+          <div className="mb-4 flex flex-col gap-1 text-sm">
+            <div>
+              <span className="text-muted-foreground">账户：</span>
+              <span>{accountName}</span>
+            </div>
             <div>
               <span className="text-muted-foreground">基金代码：</span>
               <span className="font-mono">{holding.fundCode}</span>
             </div>
-            <div>
-              <span className="text-muted-foreground">所属组合：</span>
-              <span>{portfolio?.name ?? `#${holding.portfolioId}`}</span>
-            </div>
-            <div>
-              <span className="text-muted-foreground">所属账户：</span>
-              <span>{account?.name ?? '—'}</span>
-            </div>
-            <div>
-              <span className="text-muted-foreground">期初快照：</span>
-              <span>
-                {holding.initialSnapshotShares} 份 @ {holding.initialSnapshotCostPerShare}
-              </span>
-            </div>
           </div>
           <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="firstBuyDate">首次买入日期</Label>
-              <Input id="firstBuyDate" type="date" {...register('firstBuyDate')} />
-              {errors.firstBuyDate && (
+              <Label htmlFor="currentMarketValue">持有金额(元)</Label>
+              <Input
+                id="currentMarketValue"
+                type="number"
+                step="0.01"
+                {...register('currentMarketValue')}
+              />
+              {errors.currentMarketValue && (
                 <p className="text-xs text-destructive">
-                  {errors.firstBuyDate.message}
+                  {errors.currentMarketValue.message}
                 </p>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="targetMarketValue">底仓目标市值(元)</Label>
-                <Input
-                  id="targetMarketValue"
-                  type="number"
-                  step="0.01"
-                  {...register('targetMarketValue')}
-                />
-                {errors.targetMarketValue && (
-                  <p className="text-xs text-destructive">
-                    {errors.targetMarketValue.message}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="tolerancePct">容差百分比(0-1)</Label>
-                <Input
-                  id="tolerancePct"
-                  type="number"
-                  step="0.01"
-                  {...register('tolerancePct')}
-                />
-                {errors.tolerancePct && (
-                  <p className="text-xs text-destructive">
-                    {errors.tolerancePct.message}
-                  </p>
-                )}
-              </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="totalPnl">持有收益(元)</Label>
+              <Input
+                id="totalPnl"
+                type="number"
+                step="0.01"
+                {...register('totalPnl')}
+              />
+              {errors.totalPnl && (
+                <p className="text-xs text-destructive">
+                  {errors.totalPnl.message}
+                </p>
+              )}
             </div>
             <div className="flex justify-end gap-2">
               <Button

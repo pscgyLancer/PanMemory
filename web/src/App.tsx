@@ -4,11 +4,10 @@ import { MainLayout } from './components/layout/MainLayout'
 import { ProtectedRoute } from './components/auth/ProtectedRoute'
 import { LoginPage } from './pages/LoginPage'
 import { HoldingsPage } from './pages/HoldingsPage'
+import { AccountsPage } from './pages/AccountsPage'
 import { CreateHoldingPage } from './pages/CreateHoldingPage'
 import { EditHoldingPage } from './pages/EditHoldingPage'
 import { CreateTransactionPage } from './pages/CreateTransactionPage'
-import { AccountsPage } from './pages/AccountsPage'
-import { WebhookSettingsPage } from './pages/WebhookSettingsPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,14 +33,13 @@ function App() {
             }
           >
             <Route path="/" element={<HoldingsPage />} />
+            <Route path="/accounts" element={<AccountsPage />} />
             <Route path="/holdings/new" element={<CreateHoldingPage />} />
             <Route path="/holdings/:id/edit" element={<EditHoldingPage />} />
             <Route
               path="/holdings/:id/transactions/new"
               element={<CreateTransactionPage />}
             />
-            <Route path="/accounts" element={<AccountsPage />} />
-            <Route path="/settings/webhook" element={<WebhookSettingsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

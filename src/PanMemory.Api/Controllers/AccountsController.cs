@@ -24,13 +24,7 @@ public class AccountsController : ControllerBase
     {
         var list = await _db.Accounts
             .AsNoTracking()
-            .Select(a => new AccountDto
-            {
-                Id = a.Id,
-                Name = a.Name,
-                Type = a.Type,
-                CreatedAt = a.CreatedAt
-            })
+            .Select(a => ToDto(a))
             .ToListAsync(ct);
         return Ok(list);
     }
@@ -40,34 +34,16 @@ public class AccountsController : ControllerBase
     {
         var account = await _db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
         if (account == null) return NotFound();
-        return Ok(new AccountDto
-        {
-            Id = account.Id,
-            Name = account.Name,
-            Type = account.Type,
-            CreatedAt = account.CreatedAt
-        });
+        return Ok(ToDto(account));
     }
 
     [HttpPost]
     public async Task<ActionResult<AccountDto>> Create([FromBody] CreateAccountDto dto, CancellationToken ct)
     {
-        var account = new Account
-        {
-            Name = dto.Name,
-            Type = dto.Type,
-            CreatedAt = DateTime.UtcNow
-        };
+        var account = new Account { Name = dto.Name };
         _db.Accounts.Add(account);
         await _db.SaveChangesAsync(ct);
-
-        return CreatedAtAction(nameof(Get), new { id = account.Id }, new AccountDto
-        {
-            Id = account.Id,
-            Name = account.Name,
-            Type = account.Type,
-            CreatedAt = account.CreatedAt
-        });
+        return CreatedAtAction(nameof(Get), new { id = account.Id }, ToDto(account));
     }
 
     [HttpPut("{id:long}")]
@@ -77,7 +53,6 @@ public class AccountsController : ControllerBase
         if (account == null) return NotFound();
 
         account.Name = dto.Name;
-        account.Type = dto.Type;
         await _db.SaveChangesAsync(ct);
         return NoContent();
     }
@@ -88,8 +63,22 @@ public class AccountsController : ControllerBase
         var account = await _db.Accounts.FirstOrDefaultAsync(a => a.Id == id, ct);
         if (account == null) return NotFound();
 
+        // 检查是否有关联 Holding
+        var hasHoldings = await _db.Holdings.AnyAsync(h => h.AccountId == id, ct);
+        if (hasHoldings)
+        {
+            return Conflict(new { message = "账户下存在持仓，无法删除" });
+        }
+
         _db.Accounts.Remove(account);
         await _db.SaveChangesAsync(ct);
         return NoContent();
     }
+
+    private static AccountDto ToDto(Account a) => new()
+    {
+        Id = a.Id,
+        Name = a.Name,
+        CreatedAt = a.CreatedAt
+    };
 }

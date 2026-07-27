@@ -1,6 +1,6 @@
 # ADR-0008: 多账户 + 多组合（Portfolio）支持
 
-- **状态**: Accepted
+- **状态**: SUPERSEDED（被 [ADR-0013](0013-remove-account-portfolio.md) 取代，2026-07-28）
 - **日期**: 2026-07-27
 - **决策者**: Lance
 

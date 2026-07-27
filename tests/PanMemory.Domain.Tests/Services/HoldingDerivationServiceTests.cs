@@ -31,24 +31,33 @@ public class HoldingDerivationServiceTests
         await Task.CompletedTask;
     }
 
-    [Fact]
-    public async Task Derive_SnapshotOnly_NoTransactions_ReturnsInitialShares()
+    private static Account SeedAccount(PanMemoryDbContext db, long id = 1, string name = "支付宝")
     {
-        // 期初快照 100 份，无交易；市值 100*100 = 10000 落入 [9000, 11000] → InBand
+        var account = new Account { Id = id, Name = name };
+        db.Accounts.Add(account);
+        return account;
+    }
+
+    [Fact]
+    public async Task Derive_SnapshotOnly_NoTransactions_ReturnsUserInputMarketValueAndPnl()
+    {
+        // 养基宝模式：用户录入 currentMarketValue=10000, totalPnl=200
+        // 派生 currentCost = 10000 - 200 = 9800；pnlTotalPct = 200/9800
         var sp = await BuildProviderAsync("snap_only", async db =>
         {
+            SeedAccount(db);
             await SeedFundAsync(db, "000001", "测试基金", 100m);
             db.Holdings.Add(new Holding
             {
                 Id = 1,
+                AccountId = 1,
                 FundCode = "000001",
-                PortfolioId = 1,
                 FirstBuyDate = new DateTime(2026, 1, 15),
-                TargetMarketValue = 10000m,
-                TolerancePct = 0.1m,
                 InitialSnapshotShares = 100m,
-                InitialSnapshotCostPerShare = 100m,
-                InitialSnapshotDate = new DateTime(2026, 1, 15)
+                InitialSnapshotCostPerShare = 98m,
+                InitialSnapshotDate = new DateTime(2026, 1, 15),
+                CurrentMarketValue = 10000m,
+                TotalPnl = 200m
             });
         });
 
@@ -57,33 +66,35 @@ public class HoldingDerivationServiceTests
 
         var view = await svc.DeriveAsync(1);
 
-        Assert.Equal(100m, view.CurrentShares);
-        Assert.Equal(10000m, view.CurrentCost);          // 100 * 100
-        Assert.Equal(10000m, view.CurrentMarketValue);   // 100 * 100
+        Assert.Equal(100m, view.CurrentShares);              // InitialSnapshotShares
+        Assert.Equal(10000m, view.CurrentMarketValue);       // 用户录入
+        Assert.Equal(9800m, view.CurrentCost);               // 10000 - 200
+        Assert.Equal(200m, view.PnlTotal);                   // 用户录入
         Assert.Equal(0m, view.TransactionCount);
-        Assert.Equal(BasePositionStatus.InBand, view.BasePosition.Status);
-        Assert.Equal(9000m, view.BasePosition.LowerBound);
-        Assert.Equal(11000m, view.BasePosition.UpperBound);
+        Assert.Equal(1, view.AccountId);
+        Assert.Equal("支付宝", view.AccountName);
     }
 
     [Fact]
-    public async Task Derive_WithPurchaseAndRedemption_SumsShares()
+    public async Task Derive_WithTransactions_SumsSharesForDisplay()
     {
-        // 期初 100 + 申购 50 - 赎回 30 = 120 份
+        // 期初 100 + 申购 50 - 赎回 30 = 120 份（仅用于展示）
+        // currentMarketValue 和 totalPnl 来自用户录入，不受交易影响
         var sp = await BuildProviderAsync("with_txn", async db =>
         {
+            SeedAccount(db, id: 1, name: "天天基金");
             await SeedFundAsync(db, "000002", "测试基金2", 2.0m);
             db.Holdings.Add(new Holding
             {
                 Id = 2,
+                AccountId = 1,
                 FundCode = "000002",
-                PortfolioId = 1,
                 FirstBuyDate = new DateTime(2026, 1, 1),
-                TargetMarketValue = 1000m,
-                TolerancePct = 0.2m,
                 InitialSnapshotShares = 100m,
                 InitialSnapshotCostPerShare = 1.0m,
                 InitialSnapshotDate = new DateTime(2026, 1, 1),
+                CurrentMarketValue = 240m,
+                TotalPnl = 114m,
                 Transactions = new List<Transaction>
                 {
                     new() { HoldingId = 2, Date = new DateTime(2026, 2, 1), Type = TransactionType.Purchase, Shares = 50m, PricePerShare = 1.6m, Amount = 80m },
@@ -97,115 +108,54 @@ public class HoldingDerivationServiceTests
 
         var view = await svc.DeriveAsync(2);
 
-        Assert.Equal(120m, view.CurrentShares);             // 100 + 50 - 30
-        Assert.Equal(126m, view.CurrentCost);               // 100*1.0 + 80 + (-54) = 126
-        Assert.Equal(240m, view.CurrentMarketValue);        // 120 * 2.0
+        Assert.Equal(120m, view.CurrentShares);             // 100 + 50 - 30 (展示用)
+        Assert.Equal(240m, view.CurrentMarketValue);        // 用户录入
+        Assert.Equal(126m, view.CurrentCost);               // 240 - 114
+        Assert.Equal(114m, view.PnlTotal);                  // 用户录入
         Assert.Equal(2, view.TransactionCount);
         Assert.Equal(new DateTime(2026, 3, 1), view.LatestTransactionDate);
-        // pnl_total = 240 - 126 = 114
-        Assert.Equal(114m, view.PnlTotal);
     }
 
     [Fact]
-    public async Task Derive_MarketValueBelowLowerBound_TriggersTopup()
+    public async Task DeriveAllAsync_ReturnsAllHoldings()
     {
-        // target=10000, tolerance=0.1 -> lower=9000
-        // 100 份 × nav=80 → market value=8000 < 9000 → Topup
-        var sp = await BuildProviderAsync("topup", async db =>
+        var sp = await BuildProviderAsync("all", async db =>
         {
-            await SeedFundAsync(db, "000003", "测试基金3", 80m);
-            db.Holdings.Add(new Holding
-            {
-                Id = 3,
-                FundCode = "000003",
-                PortfolioId = 1,
-                FirstBuyDate = new DateTime(2026, 1, 1),
-                TargetMarketValue = 10000m,
-                TolerancePct = 0.1m,
-                InitialSnapshotShares = 100m,
-                InitialSnapshotCostPerShare = 80m,
-                InitialSnapshotDate = new DateTime(2026, 1, 1)
-            });
-        });
-
-        using var scope = sp.CreateScope();
-        var svc = scope.ServiceProvider.GetRequiredService<IHoldingDerivationService>();
-
-        var view = await svc.DeriveAsync(3);
-
-        Assert.Equal(8000m, view.CurrentMarketValue);
-        Assert.Equal(BasePositionStatus.Topup, view.BasePosition.Status);
-    }
-
-    [Fact]
-    public async Task Derive_MarketValueAboveUpperBound_TriggersTakeprofit()
-    {
-        // target=10000, tolerance=0.1 -> upper=11000
-        // 100 份 × nav=120 → market value=12000 > 11000 → Takeprofit
-        var sp = await BuildProviderAsync("takeprofit", async db =>
-        {
-            await SeedFundAsync(db, "000004", "测试基金4", 120m);
-            db.Holdings.Add(new Holding
-            {
-                Id = 4,
-                FundCode = "000004",
-                PortfolioId = 1,
-                FirstBuyDate = new DateTime(2026, 1, 1),
-                TargetMarketValue = 10000m,
-                TolerancePct = 0.1m,
-                InitialSnapshotShares = 100m,
-                InitialSnapshotCostPerShare = 120m,
-                InitialSnapshotDate = new DateTime(2026, 1, 1)
-            });
-        });
-
-        using var scope = sp.CreateScope();
-        var svc = scope.ServiceProvider.GetRequiredService<IHoldingDerivationService>();
-
-        var view = await svc.DeriveAsync(4);
-
-        Assert.Equal(12000m, view.CurrentMarketValue);
-        Assert.Equal(BasePositionStatus.Takeprofit, view.BasePosition.Status);
-    }
-
-    [Fact]
-    public async Task DeriveByPortfolio_ReturnsOnlyHoldingsInPortfolio()
-    {
-        var sp = await BuildProviderAsync("by_portfolio", async db =>
-        {
+            SeedAccount(db);
             await SeedFundAsync(db, "000005", "测试基金5", 1.0m);
             db.Holdings.Add(new Holding
             {
                 Id = 10,
+                AccountId = 1,
                 FundCode = "000005",
-                PortfolioId = 100,
                 FirstBuyDate = new DateTime(2026, 1, 1),
-                TargetMarketValue = 1000m,
-                TolerancePct = 0.1m,
                 InitialSnapshotShares = 10m,
                 InitialSnapshotCostPerShare = 1.0m,
-                InitialSnapshotDate = new DateTime(2026, 1, 1)
+                InitialSnapshotDate = new DateTime(2026, 1, 1),
+                CurrentMarketValue = 100m,
+                TotalPnl = 10m
             });
             db.Holdings.Add(new Holding
             {
                 Id = 11,
+                AccountId = 1,
                 FundCode = "000005",
-                PortfolioId = 999,
                 FirstBuyDate = new DateTime(2026, 1, 1),
-                TargetMarketValue = 1000m,
-                TolerancePct = 0.1m,
                 InitialSnapshotShares = 20m,
                 InitialSnapshotCostPerShare = 1.0m,
-                InitialSnapshotDate = new DateTime(2026, 1, 1)
+                InitialSnapshotDate = new DateTime(2026, 1, 1),
+                CurrentMarketValue = 200m,
+                TotalPnl = 20m
             });
         });
 
         using var scope = sp.CreateScope();
         var svc = scope.ServiceProvider.GetRequiredService<IHoldingDerivationService>();
 
-        var views = await svc.DeriveByPortfolioAsync(100);
+        var views = await svc.DeriveAllAsync();
 
-        Assert.Single(views);
-        Assert.Equal(10, views[0].HoldingId);
+        Assert.Equal(2, views.Count);
+        Assert.Contains(views, v => v.HoldingId == 10);
+        Assert.Contains(views, v => v.HoldingId == 11);
     }
 }
