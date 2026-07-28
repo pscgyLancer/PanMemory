@@ -1,0 +1,5 @@
+[1/5] 从京东金融获取持仓...
+{
+  "ok": false,
+  "error": "京东 API 调用失败（确保 Chrome 已登录京东金融）: ✖  SyntaxError: Unexpected end of input\n"
+}
