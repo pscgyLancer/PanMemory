@@ -58,15 +58,3 @@ export interface Transaction {
   note?: string
 }
 
-export type AlertType = 'Topup' | 'Takeprofit'
-
-export interface Alert {
-  id: number
-  holdingId: number
-  type: AlertType
-  currentValue: number
-  threshold: number
-  deviationPct: number
-  createdAt: string
-  readAt?: string
-}

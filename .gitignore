@@ -105,6 +105,9 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+## Scratch / temp workspace
+.scratch/
+
 ## Environment variables
 .env
 .env.local

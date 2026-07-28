@@ -7,7 +7,6 @@ import {
 import { api } from '@/lib/api'
 import type {
   Account,
-  Alert,
   Fund,
   Holding,
   HoldingView,
@@ -188,7 +187,6 @@ export function useDeleteHolding() {
     mutationFn: (id: number) => api.delete(`/holdings/${id}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['holdings'] })
-      qc.invalidateQueries({ queryKey: ['alerts'] })
     },
   })
 }
@@ -249,20 +247,3 @@ export function useDeleteTransaction() {
   })
 }
 
-// ============ Alerts ============
-
-export function useUnreadAlerts() {
-  return useQuery({
-    queryKey: ['alerts', 'unread'],
-    queryFn: () => api.get<Alert[]>('/alerts/unread'),
-    refetchInterval: 60_000,
-  })
-}
-
-export function useMarkAlertRead() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: number) => api.post(`/alerts/${id}/read`, undefined),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
-  })
-}

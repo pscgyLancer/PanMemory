@@ -15,8 +15,6 @@ import {
   useAccounts,
   useHoldings,
   useHoldingsCurrent,
-  useUnreadAlerts,
-  useMarkAlertRead,
   useDeleteHolding,
   useFunds,
 } from '@/hooks/queries'
@@ -44,7 +42,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import {
   formatCurrency,
   formatNumber,
@@ -206,9 +203,6 @@ export function HoldingsPage() {
     return m
   }, [fundCodes, fundQueries])
 
-  // Alert
-  const alertsQuery = useUnreadAlerts()
-  const markRead = useMarkAlertRead()
   const deleteHolding = useDeleteHolding()
 
   // 构建行
@@ -373,52 +367,13 @@ export function HoldingsPage() {
     }
   }
 
-  const handleMarkAlertRead = async (id: number) => {
-    try {
-      await markRead.mutateAsync(id)
-    } catch (err) {
-      showApiError(err, '标记已读失败')
-    }
-  }
-
   const loading = holdingsQuery.isLoading
   const hasCurrentError = currentQueries.some(
     (q) => q.isError && !(q.error instanceof ApiError && q.error.status === 404),
   )
 
-  const alertList = alertsQuery.data ?? []
-
   return (
     <div className="flex flex-col gap-4">
-      {/* Alert banner */}
-      {alertList.length > 0 && (
-        <div className="flex flex-col gap-2">
-          {alertList.slice(0, 5).map((a) => (
-            <div
-              key={a.id}
-              className="flex items-center gap-3 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-sm"
-            >
-              <Badge
-                variant={a.type === 'Topup' ? 'destructive' : 'secondary'}
-              >
-                {a.type === 'Topup' ? '补仓提示' : '止盈提示'}
-              </Badge>
-              <span className="flex-1">
-                持仓 #{a.holdingId}：当前 {formatCurrency(a.currentValue)}，
-                阈值 {formatCurrency(a.threshold)}，偏离{' '}
-                {formatPercent(a.deviationPct)}
-              </span>
-              <button
-                onClick={() => handleMarkAlertRead(a.id)}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                标记已读
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
       {/* 4 指标卡片 */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card>
