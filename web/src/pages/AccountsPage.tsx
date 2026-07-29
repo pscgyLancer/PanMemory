@@ -40,14 +40,16 @@ export function AccountsPage() {
 
   const holdingsQuery = useHoldings()
   const holdings = holdingsQuery.data ?? []
-  const holdingIds = holdings.map((h) => h.id)
-  const currentQueries = useHoldingsCurrent(holdingIds)
+  const currentQuery = useHoldingsCurrent()
+  const viewMap = new Map(
+    (currentQuery.data ?? []).map((v) => [v.holdingId, v]),
+  )
 
   // 按账户聚合
   const stats = (() => {
     const m: Record<number, { count: number; marketValue: number; pnlTotal: number }> = {}
-    holdings.forEach((h, idx) => {
-      const v = currentQueries[idx]?.data
+    holdings.forEach((h) => {
+      const v = viewMap.get(h.id)
       if (!m[h.accountId]) m[h.accountId] = { count: 0, marketValue: 0, pnlTotal: 0 }
       m[h.accountId].count += 1
       m[h.accountId].marketValue += v?.currentMarketValue ?? h.currentMarketValue

@@ -2,7 +2,6 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-  useQueries,
 } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type {
@@ -96,14 +95,11 @@ export function useFund(code: string) {
   })
 }
 
-// 批量查询多个基金代码的派生数据（最新净值等）
-export function useFunds(codes: string[]) {
-  return useQueries({
-    queries: codes.map((code) => ({
-      queryKey: ['funds', code] as const,
-      queryFn: () => api.get<Fund>(`/funds/${code}`),
-      enabled: !!code,
-    })),
+// 一次拉全部基金（含最新净值等派生数据）
+export function useFunds() {
+  return useQuery({
+    queryKey: ['funds'],
+    queryFn: () => api.get<Fund[]>('/funds'),
   })
 }
 
@@ -134,14 +130,12 @@ export function useHoldingCurrent(id: number) {
   })
 }
 
-export function useHoldingsCurrent(holdingIds: number[]) {
-  return useQueries({
-    queries: holdingIds.map((id) => ({
-      queryKey: ['holdings', 'current', id] as const,
-      queryFn: () => api.get<HoldingView>(`/holdings/${id}/current`),
-      refetchInterval: 30_000,
-      enabled: id != null,
-    })),
+// 一次拉全部持仓的派生视图
+export function useHoldingsCurrent() {
+  return useQuery({
+    queryKey: ['holdings', 'current'],
+    queryFn: () => api.get<HoldingView[]>('/holdings/current'),
+    refetchInterval: 30_000,
   })
 }
 

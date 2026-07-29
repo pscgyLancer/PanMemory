@@ -17,12 +17,15 @@ public class FundSyncService : IFundSyncService
 {
     private readonly PanMemoryDbContext _db;
     private readonly IFundNavClient _client;
+    private readonly IFundEstimationClient _estimationClient;
     private readonly ILogger<FundSyncService> _logger;
 
-    public FundSyncService(PanMemoryDbContext db, IFundNavClient client, ILogger<FundSyncService> logger)
+    public FundSyncService(PanMemoryDbContext db, IFundNavClient client,
+        IFundEstimationClient estimationClient, ILogger<FundSyncService> logger)
     {
         _db = db;
         _client = client;
+        _estimationClient = estimationClient;
         _logger = logger;
     }
 
@@ -31,28 +34,26 @@ public class FundSyncService : IFundSyncService
         var funds = await _db.Funds.ToListAsync(ct);
         _logger.LogInformation("Syncing estimation for {Count} funds", funds.Count);
 
+        var estimations = await _estimationClient.GetEstimationsAsync(funds.Select(f => f.Code).ToList(), ct);
+        // 只采用今日估值；QDII/停更基金返回旧日期，保留原值（东财净值同步会覆盖）
+        var today = DateTime.Today;
+        var byCode = estimations
+            .Where(e => e.EstimatedTime?.Date == today)
+            .ToDictionary(e => e.FundCode);
+
+        var updated = 0;
         foreach (var fund in funds)
         {
-            try
-            {
-                var est = await _client.GetEstimationAsync(fund.Code, ct);
-                if (est == null) continue;
+            if (!byCode.TryGetValue(fund.Code, out var est)) continue;
 
-                fund.LatestNav = est.LastNav;
-                fund.LatestNavDate = est.LastNavDate;
-                fund.LatestEstimation = est.EstimatedNav;
-                fund.LatestEstimationTime = est.EstimatedTime;
-                fund.LatestChangePct = est.EstimatedChangePct;
-                _logger.LogDebug("Updated estimation for {Code}: nav={Nav}, est={Est}", fund.Code, est.LastNav, est.EstimatedNav);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to sync estimation for {Code}", fund.Code);
-            }
+            fund.LatestEstimation = est.EstimatedNav;
+            fund.LatestEstimationTime = est.EstimatedTime;
+            fund.LatestChangePct = est.EstimatedChangePct;
+            updated++;
         }
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("Estimation sync complete");
+        _logger.LogInformation("Estimation sync complete: {Updated}/{Total} funds updated", updated, funds.Count);
     }
 
     public async Task SyncDailyNavAsync(CancellationToken ct = default)
@@ -88,6 +89,7 @@ public class FundSyncService : IFundSyncService
                     fund.LatestNav = todayNav;
                     fund.LatestNavDate = today;
                 }
+                fund.LatestChangePct = est.EstimatedChangePct;
                 fund.LatestEstimation = null; // 收盘后清空估算
                 fund.LatestEstimationTime = null;
             }

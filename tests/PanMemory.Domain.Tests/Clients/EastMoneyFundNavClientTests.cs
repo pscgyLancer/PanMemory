@@ -58,9 +58,9 @@ public class EastMoneyFundNavClientTests
         Assert.Equal("华夏成长", est.Name);
         Assert.Equal(new DateTime(2026, 7, 29), est.LastNavDate);
         Assert.Equal(1.2300m, est.LastNav);
-        // pingzhongdata 无盘中估值字段
+        // pingzhongdata 无盘中估值，但 equityReturn 回填为最新净值日涨跌幅
         Assert.Null(est.EstimatedNav);
-        Assert.Null(est.EstimatedChangePct);
+        Assert.Equal(0.50m, est.EstimatedChangePct);
         Assert.Null(est.EstimatedTime);
     }
 

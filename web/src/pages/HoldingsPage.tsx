@@ -10,6 +10,7 @@ import {
   InfoIcon,
   Settings2Icon,
   CheckIcon,
+  GripVerticalIcon,
 } from 'lucide-react'
 import {
   useAccounts,
@@ -40,6 +41,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import {
@@ -115,35 +121,51 @@ const ALL_COLUMNS: ColumnConfig[] = [
 
 const COLUMNS_STORAGE_KEY = 'panmemory-columns'
 
-function loadVisibleColumns(): Set<string> {
+const DEFAULT_ORDER = ALL_COLUMNS.map((c) => c.key as string)
+const DEFAULT_VISIBLE = ALL_COLUMNS.filter((c) => c.visible).map(
+  (c) => c.key as string,
+)
+
+interface ColumnPrefs {
+  order: string[]
+  visible: string[]
+}
+
+function normalizeOrder(order: string[]): string[] {
+  // 只保留合法 key，缺失的按默认顺序补到末尾
+  const valid = order.filter((k) => DEFAULT_ORDER.includes(k))
+  const missing = DEFAULT_ORDER.filter((k) => !valid.includes(k))
+  return [...valid, ...missing]
+}
+
+function loadColumnPrefs(): ColumnPrefs {
+  const fallback = { order: DEFAULT_ORDER, visible: DEFAULT_VISIBLE }
   try {
     const raw = localStorage.getItem(COLUMNS_STORAGE_KEY)
-    if (!raw) {
-      return new Set(ALL_COLUMNS.filter((c) => c.visible).map((c) => c.key))
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw) as unknown
+    // 旧格式：可见列 key 数组
+    if (Array.isArray(parsed)) {
+      const visible = parsed.filter((k) => DEFAULT_ORDER.includes(k as string))
+      return visible.length > 0
+        ? { order: DEFAULT_ORDER, visible: visible as string[] }
+        : fallback
     }
-    const parsed = JSON.parse(raw) as string[]
-    if (!Array.isArray(parsed)) {
-      return new Set(ALL_COLUMNS.filter((c) => c.visible).map((c) => c.key))
+    const p = parsed as Partial<ColumnPrefs>
+    if (!Array.isArray(p.order) || !Array.isArray(p.visible)) return fallback
+    const visible = p.visible.filter((k) => DEFAULT_ORDER.includes(k))
+    return {
+      order: normalizeOrder(p.order),
+      visible: visible.length > 0 ? visible : DEFAULT_VISIBLE,
     }
-    // 过滤合法 key
-    const valid = parsed.filter((k) =>
-      ALL_COLUMNS.some((c) => c.key === k),
-    )
-    if (valid.length === 0) {
-      return new Set(ALL_COLUMNS.filter((c) => c.visible).map((c) => c.key))
-    }
-    return new Set(valid)
   } catch {
-    return new Set(ALL_COLUMNS.filter((c) => c.visible).map((c) => c.key))
+    return fallback
   }
 }
 
-function saveVisibleColumns(set: Set<string>) {
+function saveColumnPrefs(prefs: ColumnPrefs) {
   try {
-    localStorage.setItem(
-      COLUMNS_STORAGE_KEY,
-      JSON.stringify(Array.from(set)),
-    )
+    localStorage.setItem(COLUMNS_STORAGE_KEY, JSON.stringify(prefs))
   } catch {
     // ignore
   }
@@ -156,21 +178,16 @@ export function HoldingsPage() {
   const [sortKey, setSortKey] = useState<SortKey>('currentMarketValue')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [accountFilter, setAccountFilter] = useState<string>('all')
-  const [visibleCols, setVisibleCols] = useState<Set<string>>(() =>
-    loadVisibleColumns(),
-  )
+  const [colPrefs, setColPrefs] = useState<ColumnPrefs>(() => loadColumnPrefs())
+  const visibleCols = useMemo(() => new Set(colPrefs.visible), [colPrefs])
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
 
   useEffect(() => {
-    saveVisibleColumns(visibleCols)
-  }, [visibleCols])
+    saveColumnPrefs(colPrefs)
+  }, [colPrefs])
 
   // 持仓列表
   const holdingsQuery = useHoldings()
-  const holdings = holdingsQuery.data ?? []
-  const holdingIds = useMemo(
-    () => holdings.map((h) => h.id),
-    [holdingsQuery.data],
-  )
 
   // 账户
   const accountsQuery = useAccounts()
@@ -183,32 +200,30 @@ export function HoldingsPage() {
     return m
   }, [accounts])
 
-  // 批量拉每个持仓的派生数据
-  const currentQueries = useHoldingsCurrent(holdingIds)
-  const currentViews: (HoldingView | undefined)[] = currentQueries.map(
-    (q) => q.data,
-  )
+  // 一次拉全部持仓的派生数据
+  const currentQuery = useHoldingsCurrent()
+  const viewMap = useMemo(() => {
+    const m = new Map<number, HoldingView>()
+    ;(currentQuery.data ?? []).forEach((v) => m.set(v.holdingId, v))
+    return m
+  }, [currentQuery.data])
 
-  // 批量拉每个基金的最新净值
-  const fundCodes = useMemo(
-    () => Array.from(new Set(holdings.map((h) => h.fundCode))),
-    [holdingsQuery.data],
-  )
-  const fundQueries = useFunds(fundCodes)
+  // 一次拉全部基金的最新净值
+  const fundsQuery = useFunds()
   const fundMap: Record<string, Fund | undefined> = useMemo(() => {
     const m: Record<string, Fund | undefined> = {}
-    fundCodes.forEach((code, idx) => {
-      m[code] = fundQueries[idx]?.data
+    ;(fundsQuery.data ?? []).forEach((f) => {
+      m[f.code] = f
     })
     return m
-  }, [fundCodes, fundQueries])
+  }, [fundsQuery.data])
 
   const deleteHolding = useDeleteHolding()
 
   // 构建行
   const allRows: Row[] = useMemo(() => {
-    return (holdingsQuery.data ?? []).map((h, idx) => {
-      const v = currentViews[idx]
+    return (holdingsQuery.data ?? []).map((h) => {
+      const v = viewMap.get(h.id)
       const fund = fundMap[h.fundCode]
       const currentShares = v?.currentShares ?? 0
       const currentCost = v?.currentCost ?? 0
@@ -233,7 +248,7 @@ export function HoldingsPage() {
         firstBuyDate: h.firstBuyDate,
       }
     })
-  }, [holdingsQuery.data, currentViews, fundMap, accountMap])
+  }, [holdingsQuery.data, viewMap, fundMap, accountMap])
 
   // 账户筛选
   const filteredRows = useMemo(() => {
@@ -331,8 +346,11 @@ export function HoldingsPage() {
   }, [filteredRows, sortKey, sortDir])
 
   const visibleColumns = useMemo(
-    () => ALL_COLUMNS.filter((c) => visibleCols.has(c.key)),
-    [visibleCols],
+    () =>
+      colPrefs.order
+        .map((k) => ALL_COLUMNS.find((c) => c.key === k))
+        .filter((c): c is ColumnConfig => !!c && visibleCols.has(c.key)),
+    [colPrefs.order, visibleCols],
   )
 
   const toggleSort = (key: SortKey) => {
@@ -345,15 +363,23 @@ export function HoldingsPage() {
   }
 
   const toggleColumn = (key: string) => {
-    setVisibleCols((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) {
+    setColPrefs((prev) => {
+      if (prev.visible.includes(key)) {
         // 至少保留一列
-        if (next.size > 1) next.delete(key)
-      } else {
-        next.add(key)
+        if (prev.visible.length <= 1) return prev
+        return { ...prev, visible: prev.visible.filter((k) => k !== key) }
       }
-      return next
+      return { ...prev, visible: [...prev.visible, key] }
+    })
+  }
+
+  const moveColumn = (from: number, to: number) => {
+    if (from === to) return
+    setColPrefs((prev) => {
+      const order = [...prev.order]
+      const [moved] = order.splice(from, 1)
+      order.splice(to, 0, moved)
+      return { ...prev, order }
     })
   }
 
@@ -368,9 +394,9 @@ export function HoldingsPage() {
   }
 
   const loading = holdingsQuery.isLoading
-  const hasCurrentError = currentQueries.some(
-    (q) => q.isError && !(q.error instanceof ApiError && q.error.status === 404),
-  )
+  const hasCurrentError =
+    currentQuery.isError &&
+    !(currentQuery.error instanceof ApiError && currentQuery.error.status === 404)
 
   return (
     <div className="flex flex-col gap-4">
@@ -446,36 +472,53 @@ export function HoldingsPage() {
         </Tabs>
 
         <div className="ml-auto flex items-center gap-2">
-          {/* 列设置 */}
-          <DropdownMenu>
-            <DropdownMenuTrigger
+          {/* 列设置：拖拽排序 + 勾选显示 */}
+          <Popover>
+            <PopoverTrigger
               render={
                 <Button variant="outline" size="sm" />
               }
             >
               <Settings2Icon className="size-4" />
               列设置
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              {ALL_COLUMNS.map((c) => {
-                const checked = visibleCols.has(c.key)
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-48 p-1">
+              {colPrefs.order.map((key, idx) => {
+                const col = ALL_COLUMNS.find((c) => c.key === key)
+                if (!col) return null
+                const checked = visibleCols.has(key)
                 return (
-                  <DropdownMenuItem
-                    key={c.key}
-                    onClick={() => toggleColumn(c.key)}
+                  <div
+                    key={key}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragIndex(idx)
+                      e.dataTransfer.effectAllowed = 'move'
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      if (dragIndex !== null && dragIndex !== idx) {
+                        moveColumn(dragIndex, idx)
+                        setDragIndex(idx)
+                      }
+                    }}
+                    onDragEnd={() => setDragIndex(null)}
+                    onClick={() => toggleColumn(key)}
+                    className={`flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent ${dragIndex === idx ? 'opacity-50' : ''}`}
                   >
+                    <GripVerticalIcon className="size-3.5 cursor-grab text-muted-foreground" />
                     <span
                       className="flex size-4 items-center justify-center rounded-sm border"
                       data-checked={checked}
                     >
                       {checked && <CheckIcon className="size-3" />}
                     </span>
-                    {c.label}
-                  </DropdownMenuItem>
+                    {col.label}
+                  </div>
                 )
               })}
-            </DropdownMenuContent>
-          </DropdownMenu>
+            </PopoverContent>
+          </Popover>
 
           <Button
             onClick={() =>

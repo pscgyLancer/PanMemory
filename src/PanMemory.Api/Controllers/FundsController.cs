@@ -16,11 +16,22 @@ public class FundsController : ControllerBase
 {
     private readonly PanMemoryDbContext _db;
     private readonly IFundNavClient _fundNavClient;
+    private readonly Infrastructure.Services.IFundSyncService _syncService;
 
-    public FundsController(PanMemoryDbContext db, IFundNavClient fundNavClient)
+    public FundsController(PanMemoryDbContext db, IFundNavClient fundNavClient,
+        Infrastructure.Services.IFundSyncService syncService)
     {
         _db = db;
         _fundNavClient = fundNavClient;
+        _syncService = syncService;
+    }
+
+    /// <summary>手动刷新全部基金的最新净值与涨跌幅</summary>
+    [HttpPost("sync")]
+    public async Task<IActionResult> Sync(CancellationToken ct)
+    {
+        await _syncService.SyncEstimationAsync(ct);
+        return NoContent();
     }
 
     [HttpGet("{code}")]

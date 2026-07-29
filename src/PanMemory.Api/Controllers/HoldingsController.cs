@@ -45,6 +45,14 @@ public class HoldingsController : ControllerBase
         return Ok(ToDto(holding));
     }
 
+    /// <summary>批量返回全部持仓的派生视图，替代逐条 {id}/current</summary>
+    [HttpGet("current")]
+    public async Task<ActionResult<List<HoldingView>>> GetAllCurrent(CancellationToken ct)
+    {
+        var views = await _derivationService.DeriveAllAsync(ct);
+        return Ok(views);
+    }
+
     [HttpGet("{id:long}/current")]
     public async Task<ActionResult<HoldingView>> GetCurrent(long id, CancellationToken ct)
     {

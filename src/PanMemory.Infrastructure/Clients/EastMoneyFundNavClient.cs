@@ -75,9 +75,9 @@ public class EastMoneyFundNavClient : IFundNavClient
                 Name = name,
                 LastNavDate = date,
                 LastNav = unitNav,
-                // 盘中估值接口已下线，这些字段不再可用
+                // 盘中估值接口已下线；equityReturn 为最新净值日涨跌幅（百分数，如 0.50 = +0.50%）
                 EstimatedNav = null,
-                EstimatedChangePct = null,
+                EstimatedChangePct = changePct,
                 EstimatedTime = null,
             };
         }

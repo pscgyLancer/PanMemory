@@ -32,5 +32,6 @@ export function formatPercent(value: number | undefined | null): string {
 
 export function colorClass(value: number | undefined | null): string {
   if (value == null || Number.isNaN(value) || value === 0) return 'text-muted-foreground'
-  return value > 0 ? 'text-green-600' : 'text-red-600'
+  // 国内习惯：红涨绿跌
+  return value > 0 ? 'text-red-600' : 'text-green-600'
 }
