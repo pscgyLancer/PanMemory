@@ -41,6 +41,20 @@ public class FundSyncBackgroundService : BackgroundService
     {
         _logger.LogInformation("FundSyncBackgroundService started");
 
+        // 启动时立即同步一次，项目不常运行时确保数据新鲜
+        try
+        {
+            using var scope = _sp.CreateScope();
+            var syncSvc = scope.ServiceProvider.GetRequiredService<IFundSyncService>();
+            await syncSvc.SyncEstimationAsync(stoppingToken);
+            _lastEstimationAt = DateTime.Now;
+            _logger.LogInformation("Startup estimation sync complete");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Startup estimation sync failed, will retry next cycle");
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             var now = DateTime.Now;

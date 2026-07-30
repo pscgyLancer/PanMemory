@@ -19,6 +19,8 @@ import {
   useDeleteHolding,
   useFunds,
 } from '@/hooks/queries'
+import { useAutoRefresh } from '@/hooks/useAutoRefresh'
+import { RefreshControls } from '@/components/RefreshControls'
 import type { Fund, HoldingView } from '@/types/api'
 import {
   Card,
@@ -181,6 +183,7 @@ export function HoldingsPage() {
   const [colPrefs, setColPrefs] = useState<ColumnPrefs>(() => loadColumnPrefs())
   const visibleCols = useMemo(() => new Set(colPrefs.visible), [colPrefs])
   const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const { refresh } = useAutoRefresh()
 
   useEffect(() => {
     saveColumnPrefs(colPrefs)
@@ -472,6 +475,9 @@ export function HoldingsPage() {
         </Tabs>
 
         <div className="ml-auto flex items-center gap-2">
+          {/* 刷新控件 */}
+          <RefreshControls onRefresh={refresh} />
+
           {/* 列设置：拖拽排序 + 勾选显示 */}
           <Popover>
             <PopoverTrigger

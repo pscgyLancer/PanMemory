@@ -12,6 +12,8 @@ import {
   useUpdateAccount,
   useDeleteAccount,
 } from '@/hooks/queries'
+import { useAutoRefresh } from '@/hooks/useAutoRefresh'
+import { RefreshControls } from '@/components/RefreshControls'
 import {
   Card,
   CardContent,
@@ -69,6 +71,7 @@ export function AccountsPage() {
 
   // 删除
   const deleteMutation = useDeleteAccount()
+  const { refresh } = useAutoRefresh()
 
   const handleCreate = async () => {
     const name = newName.trim()
@@ -122,10 +125,13 @@ export function AccountsPage() {
     <div className="flex flex-col gap-4">
       <div className="flex items-center">
         <h1 className="text-lg font-semibold">账户管理</h1>
-        <Button className="ml-auto" onClick={() => setCreateOpen(true)}>
-          <PlusIcon className="size-4" />
-          新增账户
-        </Button>
+        <div className="ml-auto flex items-center gap-2">
+          <RefreshControls onRefresh={refresh} />
+          <Button onClick={() => setCreateOpen(true)}>
+            <PlusIcon className="size-4" />
+            新增账户
+          </Button>
+        </div>
       </div>
 
       {loading ? (

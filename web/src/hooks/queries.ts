@@ -109,7 +109,6 @@ export function useHoldings() {
   return useQuery({
     queryKey: ['holdings', 'all'],
     queryFn: () => api.get<Holding[]>('/holdings'),
-    refetchInterval: 30_000,
   })
 }
 
@@ -126,7 +125,6 @@ export function useHoldingCurrent(id: number) {
     queryKey: ['holdings', 'current', id],
     queryFn: () => api.get<HoldingView>(`/holdings/${id}/current`),
     enabled: id != null,
-    refetchInterval: 30_000,
   })
 }
 
@@ -135,7 +133,6 @@ export function useHoldingsCurrent() {
   return useQuery({
     queryKey: ['holdings', 'current'],
     queryFn: () => api.get<HoldingView[]>('/holdings/current'),
-    refetchInterval: 30_000,
   })
 }
 

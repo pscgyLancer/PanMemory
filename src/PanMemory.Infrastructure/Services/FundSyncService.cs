@@ -42,18 +42,38 @@ public class FundSyncService : IFundSyncService
             .ToDictionary(e => e.FundCode);
 
         var updated = 0;
+        var fallback = 0;
         foreach (var fund in funds)
         {
-            if (!byCode.TryGetValue(fund.Code, out var est)) continue;
-
-            fund.LatestEstimation = est.EstimatedNav;
-            fund.LatestEstimationTime = est.EstimatedTime;
-            fund.LatestChangePct = est.EstimatedChangePct;
-            updated++;
+            if (byCode.TryGetValue(fund.Code, out var est))
+            {
+                fund.LatestEstimation = est.EstimatedNav;
+                fund.LatestEstimationTime = est.EstimatedTime;
+                fund.LatestChangePct = est.EstimatedChangePct;
+                updated++;
+            }
+            else
+            {
+                // 新浪未返回今日估值（QDII、停更基金等），用东财最新净值涨跌幅兜底
+                // ponytail: 逐条调用东财 pingzhongdata，每条 ~100ms，24 条约 2s，30 分钟轮询间隔可接受
+                try
+                {
+                    var navEst = await _client.GetEstimationAsync(fund.Code, ct);
+                    if (navEst?.EstimatedChangePct != null)
+                    {
+                        fund.LatestChangePct = navEst.EstimatedChangePct;
+                        fallback++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Estimation fallback failed for {Code}", fund.Code);
+                }
+            }
         }
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("Estimation sync complete: {Updated}/{Total} funds updated", updated, funds.Count);
+        _logger.LogInformation("Estimation sync complete: {Updated}/{Total} updated ({Fallback} via fallback)", updated + fallback, funds.Count, fallback);
     }
 
     public async Task SyncDailyNavAsync(CancellationToken ct = default)
