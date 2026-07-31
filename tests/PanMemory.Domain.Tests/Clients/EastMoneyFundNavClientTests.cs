@@ -35,20 +35,16 @@ public class EastMoneyFundNavClientTests
         return new EastMoneyFundNavClient(httpClient, Logger);
     }
 
+    private const string FundMNFInfoJson = "{\"Datas\":[{\"FCODE\":\"000001\",\"SHORTNAME\":\"华夏成长\"," +
+        "\"NAV\":\"1.2300\",\"PDATE\":\"2026-07-29\",\"NAVCHGRT\":\"0.50\"," +
+        "\"GSZ\":null,\"GSZZL\":null,\"GZTIME\":null}]}";
+
     [Fact]
-    public async Task GetEstimationAsync_Parses_Pingzhongdata_Response()
+    public async Task GetEstimationAsync_Parses_FundMNFInfo_Response()
     {
-        // 东方财富 pingzhongdata JS 脚本：含 fS_name 和 Data_netWorthTrend 数组
-        // ponytail: fundgz jsonp 接口已于 2026-07-21 下线，客户端改用 pingzhongdata
-        // x=1785283200000 ms = 2026-07-29 00:00:00 UTC
-        var js = "var fS_name = \"华夏成长\";\n" +
-                 "var Data_netWorthTrend = [" +
-                 "{\"x\":1785196800000,\"y\":1.2239,\"equityReturn\":-0.10,\"unitMoney\":\"\"}," +
-                 "{\"x\":1785283200000,\"y\":1.2300,\"equityReturn\":0.50,\"unitMoney\":\"\"}" +
-                 "];";
         var client = CreateClient(req => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent(js, Encoding.UTF8, "application/javascript"),
+            Content = new StringContent(FundMNFInfoJson, Encoding.UTF8, "application/json"),
         });
 
         var est = await client.GetEstimationAsync("000001");
@@ -58,7 +54,6 @@ public class EastMoneyFundNavClientTests
         Assert.Equal("华夏成长", est.Name);
         Assert.Equal(new DateTime(2026, 7, 29), est.LastNavDate);
         Assert.Equal(1.2300m, est.LastNav);
-        // pingzhongdata 无盘中估值，但 equityReturn 回填为最新净值日涨跌幅
         Assert.Null(est.EstimatedNav);
         Assert.Equal(0.50m, est.EstimatedChangePct);
         Assert.Null(est.EstimatedTime);
@@ -75,11 +70,12 @@ public class EastMoneyFundNavClientTests
     }
 
     [Fact]
-    public async Task GetEstimationAsync_Returns_Null_On_Invalid_Jsonp()
+    public async Task GetEstimationAsync_Returns_Null_On_Empty_Datas()
     {
+        var json = "{\"Datas\":[],\"ErrCode\":0}";
         var client = CreateClient(req => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("not a jsonp response", Encoding.UTF8),
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
         });
 
         var est = await client.GetEstimationAsync("000001");
@@ -88,34 +84,37 @@ public class EastMoneyFundNavClientTests
     }
 
     [Fact]
-    public async Task GetHistoryAsync_Parses_LSJZList_Response()
+    public async Task GetHistoryAsync_Parses_FundMNHisNetList_Response()
     {
-        var json = "{\"Data\":{\"LSJZList\":[" +
-            "{\"FSRQ\":\"2026-07-25\",\"DWJZ\":\"1.2300\",\"LJJZ\":\"2.3450\",\"JZZZL\":\"0.50\"}," +
-            "{\"FSRQ\":\"2026-07-24\",\"DWJZ\":\"1.2239\",\"LJJZ\":\"2.3389\",\"JZZZL\":\"-0.10\"}" +
-            "]},\"ErrCode\":0}";
+        // FundMNHisNetList 返回全量历史（无日期过滤），客户端按日期范围筛选
+        var json = "{\"Datas\":[" +
+            "{\"FSRQ\":\"2026-07-29\",\"DWJZ\":\"1.2300\",\"LJJZ\":\"2.3450\",\"JZZZL\":\"0.50\"}," +
+            "{\"FSRQ\":\"2026-07-25\",\"DWJZ\":\"1.2239\",\"LJJZ\":\"2.3389\",\"JZZZL\":\"-0.10\"}," +
+            "{\"FSRQ\":\"2026-06-30\",\"DWJZ\":\"1.2100\",\"LJJZ\":\"2.3300\",\"JZZZL\":\"0.20\"}" +
+            "],\"ErrCode\":0}";
         var client = CreateClient(req => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
         });
 
+        // 日期范围 7/1 ~ 7/31，应排除 6/30
         var history = await client.GetHistoryAsync("000001", new DateTime(2026, 7, 1), new DateTime(2026, 7, 31));
 
         Assert.Equal(2, history.Count);
         // 应按 date 升序排列
-        Assert.Equal(new DateTime(2026, 7, 24), history[0].Date);
+        Assert.Equal(new DateTime(2026, 7, 25), history[0].Date);
         Assert.Equal(1.2239m, history[0].UnitNav);
         Assert.Equal(2.3389m, history[0].CumulativeNav);
         Assert.Equal(-0.10m, history[0].ChangePct);
-        Assert.Equal(new DateTime(2026, 7, 25), history[1].Date);
+        Assert.Equal(new DateTime(2026, 7, 29), history[1].Date);
         Assert.Equal(1.2300m, history[1].UnitNav);
         Assert.Equal(0.50m, history[1].ChangePct);
     }
 
     [Fact]
-    public async Task GetHistoryAsync_Returns_Empty_When_LSJZList_Missing()
+    public async Task GetHistoryAsync_Returns_Empty_When_Datas_Missing()
     {
-        var json = "{\"Data\":{},\"ErrCode\":0}";
+        var json = "{\"Datas\":null,\"ErrCode\":0}";
         var client = CreateClient(req => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),

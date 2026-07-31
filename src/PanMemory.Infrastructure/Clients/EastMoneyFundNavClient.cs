@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using PanMemory.Domain.Dtos;
 using PanMemory.Domain.Exceptions;
@@ -10,15 +8,11 @@ namespace PanMemory.Infrastructure.Clients;
 
 public class EastMoneyFundNavClient : IFundNavClient
 {
-    // ponytail: fundgz.1234567.com.cn 实时估值接口已于 2026-07-21 被东方财富下线，
-    // 返回 404 HTML 页面。改为统一走 pingzhongdata（只含收盘净值，无盘中估值）。
-    // 升级路径：若需盘中估值，可对接新浪 ETF 行情（仅指数基金有对应 ETF）。
-    private const string PingzhongdataBaseUrl = "https://fund.eastmoney.com";
-    private const string HistoryBaseUrl = "https://api.fund.eastmoney.com";
-    private const string UserAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-
-    private static readonly Regex VarNamePattern = new(@"var\s+fS_name\s*=\s*""([^""]+)""", RegexOptions.Compiled);
+    private const string FundMNFInfoUrl = "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNFInfo";
+    private const string FundMNHisNetListUrl = "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNHisNetList";
+    private const int BatchSize = 50;
+    private const string MobileUserAgent =
+        "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private readonly HttpClient _httpClient;
     private readonly ILogger<EastMoneyFundNavClient> _logger;
@@ -28,107 +22,112 @@ public class EastMoneyFundNavClient : IFundNavClient
         _httpClient = httpClient;
         _logger = logger;
         _httpClient.Timeout = TimeSpan.FromSeconds(10);
-        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+    }
+
+    public async Task<List<EstimationDto>> GetBatchEstimationsAsync(IReadOnlyCollection<string> fundCodes, CancellationToken ct = default)
+    {
+        var result = new List<EstimationDto>();
+
+        foreach (var batch in fundCodes.Chunk(BatchSize))
+        {
+            var url = $"{FundMNFInfoUrl}?pageIndex=1&pageSize=50&plat=Android&appType=ttjj&product=EFund&Version=1&deviceid=panmemory&Fcodes={string.Join(',', batch)}";
+
+            try
+            {
+                using var msg = new HttpRequestMessage(HttpMethod.Get, url);
+                msg.Headers.UserAgent.ParseAdd(MobileUserAgent);
+                using var resp = await _httpClient.SendAsync(msg, ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    _logger.LogWarning("FundMNFInfo batch failed: {Status}", resp.StatusCode);
+                    continue;
+                }
+
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                if (doc.RootElement.TryGetProperty("Datas", out var datas) && datas.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var d in datas.EnumerateArray())
+                    {
+                        var code = d.GetProperty("FCODE").GetString()!;
+                        var name = d.TryGetProperty("SHORTNAME", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString()! : code;
+
+                        var navStr = d.TryGetProperty("NAV", out var nv) && nv.ValueKind == JsonValueKind.String ? nv.GetString() : null;
+                        var pdateStr = d.TryGetProperty("PDATE", out var pd) && pd.ValueKind == JsonValueKind.String ? pd.GetString() : null;
+                        var navChgRtStr = d.TryGetProperty("NAVCHGRT", out var nr) && nr.ValueKind == JsonValueKind.String ? nr.GetString() : null;
+
+                        var gszStr = d.TryGetProperty("GSZ", out var gs) && gs.ValueKind == JsonValueKind.String ? gs.GetString() : null;
+                        var gszzlStr = d.TryGetProperty("GSZZL", out var gz) && gz.ValueKind == JsonValueKind.String ? gz.GetString() : null;
+                        var gztimeStr = d.TryGetProperty("GZTIME", out var gt) && gt.ValueKind == JsonValueKind.String ? gt.GetString() : null;
+
+                        decimal? nav = decimal.TryParse(navStr, out var nv2) ? nv2 : null;
+                        DateTime? pdate = DateTime.TryParse(pdateStr, out var pd2) ? pd2 : null;
+                        decimal? navChgRt = decimal.TryParse(navChgRtStr, out var nr2) ? nr2 : null;
+
+                        decimal? gsz = decimal.TryParse(gszStr, out var gs2) ? gs2 : null;
+                        decimal? gszzl = decimal.TryParse(gszzlStr, out var gz2) ? gz2 : null;
+                        DateTime? gztime = DateTime.TryParse(gztimeStr, out var gt2) ? gt2 : null;
+
+                        result.Add(new EstimationDto
+                        {
+                            FundCode = code,
+                            Name = name,
+                            LastNav = nav ?? 0,
+                            LastNavDate = pdate ?? default,
+                            EstimatedNav = gsz,
+                            EstimatedChangePct = gszzl ?? navChgRt, // 有估值取估值涨跌，无估值取净值日涨跌
+                            EstimatedTime = gztime,
+                        });
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "FundMNFInfo batch fetch failed ({Count} codes)", batch.Length);
+            }
+        }
+
+        return result;
     }
 
     public async Task<EstimationDto?> GetEstimationAsync(string fundCode, CancellationToken ct = default)
     {
-        try
-        {
-            // pingzhongdata 返回 JS 脚本，含 fS_name、Data_netWorthTrend（历史净值数组）
-            using var resp = await _httpClient.GetAsync($"{PingzhongdataBaseUrl}/pingzhongdata/{fundCode}.js", ct);
-            if (!resp.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("pingzhongdata fetch failed for {FundCode}: {Status}", fundCode, resp.StatusCode);
-                return null;
-            }
-
-            var text = await resp.Content.ReadAsStringAsync(ct);
-
-            var nameMatch = VarNamePattern.Match(text);
-            var name = nameMatch.Success && nameMatch.Groups.Count > 1 ? nameMatch.Groups[1].Value : fundCode;
-
-            // Data_netWorthTrend = [{x:... , y:[nav, cumulativeNav, changePct, ...], equityReturn:...}, ...]
-            // 用正则提取最后一个 {y:[...]} 块作为最新净值
-            var netWorthMatch = Regex.Match(text, @"Data_netWorthTrend\s*=\s*(\[.+?\]);", RegexOptions.Singleline);
-            if (!netWorthMatch.Success)
-            {
-                _logger.LogWarning("Data_netWorthTrend not found for {FundCode}", fundCode);
-                return null;
-            }
-
-            using var arrDoc = JsonDocument.Parse(netWorthMatch.Groups[1].Value);
-            var arr = arrDoc.RootElement.EnumerateArray().ToArray();
-            if (arr.Length == 0) return null;
-
-            var last = arr[^1];
-            // 实际结构: {x: <unix ms>, y: <单位净值>, equityReturn: <涨跌幅>, unitMoney: ""}
-            var x = last.GetProperty("x").GetInt64();
-            var date = DateTimeOffset.FromUnixTimeMilliseconds(x).LocalDateTime.Date;
-            var unitNav = last.GetProperty("y").GetDecimal();
-            decimal? changePct = last.TryGetProperty("equityReturn", out var er) && er.ValueKind == JsonValueKind.Number
-                ? er.GetDecimal() : null;
-
-            return new EstimationDto
-            {
-                FundCode = fundCode,
-                Name = name,
-                LastNavDate = date,
-                LastNav = unitNav,
-                // 盘中估值接口已下线；equityReturn 为最新净值日涨跌幅（百分数，如 0.50 = +0.50%）
-                EstimatedNav = null,
-                EstimatedChangePct = changePct,
-                EstimatedTime = null,
-            };
-        }
-        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
-        {
-            _logger.LogWarning(ex, "pingzhongdata fetch timeout for {FundCode}", fundCode);
-            throw new FundNavFetchException(fundCode, $"Timeout fetching pingzhongdata for {fundCode}", ex);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "pingzhongdata fetch error for {FundCode}", fundCode);
-            throw new FundNavFetchException(fundCode, $"Error fetching pingzhongdata for {fundCode}", ex);
-        }
+        var list = await GetBatchEstimationsAsync(new[] { fundCode }, ct);
+        return list.FirstOrDefault();
     }
 
     public async Task<List<NavHistoryDto>> GetHistoryAsync(string fundCode, DateTime startDate, DateTime endDate, CancellationToken ct = default)
     {
-        using var msg = new HttpRequestMessage(HttpMethod.Get,
-            $"{HistoryBaseUrl}/f10/lsjz?fundCode={fundCode}&pageIndex=1&pageSize=10000&startDate={startDate:yyyy-MM-dd}&endDate={endDate:yyyy-MM-dd}");
-        msg.Headers.Referrer = new Uri("https://fundf10.eastmoney.com/");
-        msg.Headers.UserAgent.ParseAdd(UserAgent);
+        var url = $"{FundMNHisNetListUrl}?FCODE={fundCode}&pageIndex=1&pageSize=40000&plat=Android&appType=ttjj&product=EFund&Version=1&deviceid=panmemory";
 
         try
         {
-            var resp = await _httpClient.SendAsync(msg, ct);
+            using var msg = new HttpRequestMessage(HttpMethod.Get, url);
+            msg.Headers.UserAgent.ParseAdd(MobileUserAgent);
+            using var resp = await _httpClient.SendAsync(msg, ct);
             if (!resp.IsSuccessStatusCode)
             {
-                _logger.LogWarning("History fetch failed for {FundCode}: {Status}", fundCode, resp.StatusCode);
+                _logger.LogWarning("FundMNHisNetList fetch failed for {FundCode}: {Status}", fundCode, resp.StatusCode);
                 throw new FundNavFetchException(fundCode, $"History fetch status {resp.StatusCode}");
             }
 
-            var text = await resp.Content.ReadAsStringAsync(ct);
-            using var doc = JsonDocument.Parse(text);
-            var root = doc.RootElement;
-
-            if (!root.TryGetProperty("Data", out var data) || !data.TryGetProperty("LSJZList", out var list))
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            if (!doc.RootElement.TryGetProperty("Datas", out var datas) || datas.ValueKind != JsonValueKind.Array)
             {
-                _logger.LogWarning("History LSJZList missing for {FundCode}", fundCode);
                 return new List<NavHistoryDto>();
             }
 
             var result = new List<NavHistoryDto>();
-            foreach (var item in list.EnumerateArray())
+            foreach (var item in datas.EnumerateArray())
             {
-                var dateStr = item.GetProperty("FSRQ").GetString();
-                var navStr = item.GetProperty("DWJZ").GetString();
-                var cumStr = item.TryGetProperty("LJJZ", out var cumProp) ? cumProp.GetString() : null;
-                var chgStr = item.TryGetProperty("JZZZL", out var chgProp) ? chgProp.GetString() : null;
+                var dateStr = item.TryGetProperty("FSRQ", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+                var navStr = item.TryGetProperty("DWJZ", out var nv) && nv.ValueKind == JsonValueKind.String ? nv.GetString() : null;
 
-                if (DateTime.TryParse(dateStr, out var date) && decimal.TryParse(navStr, out var nav))
+                if (DateTime.TryParse(dateStr, out var date) && decimal.TryParse(navStr, out var nav)
+                    && date >= startDate && date <= endDate)
                 {
+                    var cumStr = item.TryGetProperty("LJJZ", out var cv) && cv.ValueKind == JsonValueKind.String ? cv.GetString() : null;
+                    var chgStr = item.TryGetProperty("JZZZL", out var cg) && cg.ValueKind == JsonValueKind.String ? cg.GetString() : null;
+
                     result.Add(new NavHistoryDto
                     {
                         Date = date,
@@ -144,12 +143,12 @@ public class EastMoneyFundNavClient : IFundNavClient
         catch (FundNavFetchException) { throw; }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "History fetch timeout for {FundCode}", fundCode);
+            _logger.LogWarning(ex, "FundMNHisNetList fetch timeout for {FundCode}", fundCode);
             throw new FundNavFetchException(fundCode, $"Timeout fetching history for {fundCode}", ex);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "History fetch error for {FundCode}", fundCode);
+            _logger.LogWarning(ex, "FundMNHisNetList fetch error for {FundCode}", fundCode);
             throw new FundNavFetchException(fundCode, $"Error fetching history for {fundCode}", ex);
         }
     }

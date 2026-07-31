@@ -34,12 +34,18 @@ public class FundSyncService : IFundSyncService
         var funds = await _db.Funds.ToListAsync(ct);
         _logger.LogInformation("Syncing estimation for {Count} funds", funds.Count);
 
-        var estimations = await _estimationClient.GetEstimationsAsync(funds.Select(f => f.Code).ToList(), ct);
-        // 只采用今日估值；QDII/停更基金返回旧日期，保留原值（东财净值同步会覆盖）
+        var codes = funds.Select(f => f.Code).ToList();
+
+        // 1. 新浪盘中估值（批量，42/66 基金有今日估值）
+        var estimations = await _estimationClient.GetEstimationsAsync(codes, ct);
         var today = DateTime.Today;
         var byCode = estimations
             .Where(e => e.EstimatedTime?.Date == today)
             .ToDictionary(e => e.FundCode);
+
+        // 2. 天天基金 FundMNFInfo 批量（2 次请求覆盖全部基金，含 QDII 净值涨跌）
+        var batchNavs = await _client.GetBatchEstimationsAsync(codes, ct);
+        var navByCode = batchNavs.ToDictionary(e => e.FundCode);
 
         var updated = 0;
         var fallback = 0;
@@ -47,46 +53,34 @@ public class FundSyncService : IFundSyncService
         {
             if (byCode.TryGetValue(fund.Code, out var est))
             {
+                // 新浪有今日估值 → 实时估值
                 fund.LatestEstimation = est.EstimatedNav;
                 fund.LatestEstimationTime = est.EstimatedTime;
                 fund.LatestChangePct = est.EstimatedChangePct;
                 updated++;
             }
+            else if (navByCode.TryGetValue(fund.Code, out var navEst))
+            {
+                // 无盘中估值（QDII 等）→ 仅补漏净值，今日涨跌置 0
+                if (navEst.LastNavDate > fund.LatestNavDate)
+                {
+                    fund.LatestNav = navEst.LastNav;
+                    fund.LatestNavDate = navEst.LastNavDate;
+                }
+                fund.LatestChangePct = 0;
+                fund.LatestEstimation = null;
+                fund.LatestEstimationTime = null;
+                fallback++;
+            }
             else
             {
-                // 新浪未返回今日估值（QDII、停更基金等）
-                // 先清零今日涨跌，避免上次旧值残留误导
                 fund.LatestChangePct = 0;
-                // ponytail: 逐条调用东财 pingzhongdata，每条 ~100ms，24 条约 2s，30 分钟轮询间隔可接受
-                try
-                {
-                    var navEst = await _client.GetEstimationAsync(fund.Code, ct);
-                    if (navEst != null)
-                    {
-                        // 补漏净值（启动时 SyncDailyNavAsync 可能已更新，但定时轮询时此处是唯一路径）
-                        if (navEst.LastNavDate > fund.LatestNavDate)
-                        {
-                            fund.LatestNav = navEst.LastNav;
-                            fund.LatestNavDate = navEst.LastNavDate;
-                        }
-                        // 仅当净值日期=今天（收盘后）才更新涨跌，旧日期的涨跌不代表今日
-                        if (navEst.LastNavDate == today && navEst.EstimatedChangePct != null)
-                        {
-                            fund.LatestChangePct = navEst.EstimatedChangePct;
-                        }
-                        fallback++;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "Estimation fallback failed for {Code}", fund.Code);
-                }
-                await Task.Delay(200, ct);
             }
         }
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("Estimation sync complete: {Updated}/{Total} updated ({Fallback} via fallback)", updated + fallback, funds.Count, fallback);
+        _logger.LogInformation("Estimation sync complete: {Updated} estimated, {Fallback} nav-fallback, {Total} total",
+            updated, fallback, funds.Count);
     }
 
     public async Task SyncDailyNavAsync(CancellationToken ct = default)
@@ -95,47 +89,41 @@ public class FundSyncService : IFundSyncService
         var today = DateTime.Today;
         _logger.LogInformation("Syncing daily NAV for {Count} funds", funds.Count);
 
+        // 批量获取（2 次请求覆盖全部基金），替代逐条 pingzhongdata + 200ms 延迟
+        var batchNavs = await _client.GetBatchEstimationsAsync(funds.Select(f => f.Code).ToList(), ct);
+        var navByCode = batchNavs.ToDictionary(e => e.FundCode);
+
         foreach (var fund in funds)
         {
-            try
-            {
-                var est = await _client.GetEstimationAsync(fund.Code, ct);
-                if (est == null) continue;
+            if (!navByCode.TryGetValue(fund.Code, out var est)) continue;
 
-                // 有更新的净值就写入（项目不常运行时补漏）
-                if (est.LastNavDate > fund.LatestNavDate)
+            // 有更新的净值就写入（项目不常运行时补漏）
+            if (est.LastNavDate > fund.LatestNavDate)
+            {
+                var existing = await _db.NavHistories.FindAsync(new object?[] { fund.Code, est.LastNavDate }, ct);
+                if (existing == null)
                 {
-                    var existing = await _db.NavHistories.FindAsync(new object?[] { fund.Code, est.LastNavDate }, ct);
-                    if (existing == null)
+                    _db.NavHistories.Add(new NavHistory
                     {
-                        _db.NavHistories.Add(new NavHistory
-                        {
-                            FundCode = fund.Code,
-                            Date = est.LastNavDate,
-                            UnitNav = est.LastNav,
-                            CumulativeNav = null,
-                            ChangePct = est.EstimatedChangePct,
-                        });
-                    }
-
-                    fund.LatestNav = est.LastNav;
-                    fund.LatestNavDate = est.LastNavDate;
+                        FundCode = fund.Code,
+                        Date = est.LastNavDate,
+                        UnitNav = est.LastNav,
+                        CumulativeNav = null,
+                        ChangePct = est.EstimatedChangePct,
+                    });
                 }
 
-                // 仅当净值日期为今天（收盘后）时覆盖估值，避免盘中清掉实时估值
-                if (est.LastNavDate == today)
-                {
-                    fund.LatestChangePct = est.EstimatedChangePct;
-                    fund.LatestEstimation = null;
-                    fund.LatestEstimationTime = null;
-                }
+                fund.LatestNav = est.LastNav;
+                fund.LatestNavDate = est.LastNavDate;
             }
-            catch (Exception ex)
+
+            // 仅当净值日期为今天（收盘后）时覆盖估值，避免盘中清掉实时估值
+            if (est.LastNavDate == today)
             {
-                _logger.LogWarning(ex, "Failed to sync daily NAV for {Code}", fund.Code);
+                fund.LatestChangePct = est.EstimatedChangePct;
+                fund.LatestEstimation = null;
+                fund.LatestEstimationTime = null;
             }
-            // ponytail: 东财 pingzhongdata 限速 514，逐条间隔 200ms 避免触发
-            await Task.Delay(200, ct);
         }
 
         await _db.SaveChangesAsync(ct);
