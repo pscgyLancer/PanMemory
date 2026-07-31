@@ -4,17 +4,11 @@ import { useMe } from '../../hooks/queries'
 
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
-  const logout = useAuthStore((s) => s.logout)
-  const meQuery = useMe()
+  // ponytail: 仅在本地认为已登录时才校验后端 Cookie，避免未登录态下发无意义的 /auth/me 请求。
+  const meQuery = useMe({ enabled: isAuthenticated })
 
-  // 本地状态说未登录 → 直接跳登录页
-  if (!isAuthenticated) return <Navigate to="/login" replace />
-
-  // 本地状态已登录，但后端 Cookie 失效 → 清理本地状态，跳登录页
-  if (meQuery.isError) {
-    logout()
+  if (!isAuthenticated || meQuery.isError)
     return <Navigate to="/login" replace />
-  }
 
   return <>{children}</>
 }

@@ -1,3 +1,5 @@
+import { useAuthStore } from '@/stores/auth'
+
 const BASE_URL = '/api'
 
 export class ApiError extends Error {
@@ -20,7 +22,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   })
 
   if (res.status === 401) {
-    window.location.href = '/login'
+    // ponytail: 不做硬重定向，避免与 React Router 守卫形成无限跳转循环。
+    // 仅清除前端 auth 状态，由 ProtectedRoute 检测后通过 <Navigate> 路由到 /login。
+    useAuthStore.getState().logout()
     throw new ApiError(401, 'Unauthorized')
   }
 

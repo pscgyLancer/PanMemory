@@ -223,6 +223,29 @@ export function HoldingsPage() {
 
   const deleteHolding = useDeleteHolding()
 
+  // 表头日期：最新估值时间 & 最新净值日期
+  const estimationTime = useMemo(() => {
+    const times = (fundsQuery.data ?? [])
+      .map((f) => f.latestEstimationTime)
+      .filter((t): t is string => !!t)
+    if (times.length === 0) return undefined
+    const latest = times.sort().at(-1)!
+    const d = new Date(latest)
+    if (d.toDateString() === new Date().toDateString())
+      return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')} 估值`
+    return undefined
+  }, [fundsQuery.data])
+
+  const navDateStr = useMemo(() => {
+    const dates = (fundsQuery.data ?? [])
+      .map((f) => f.latestNavDate)
+      .filter((d): d is string => !!d)
+    if (dates.length === 0) return undefined
+    const latest = dates.sort().at(-1)!
+    const d = new Date(latest)
+    return `${d.getMonth() + 1}/${d.getDate()}`
+  }, [fundsQuery.data])
+
   // 构建行
   const allRows: Row[] = useMemo(() => {
     return (holdingsQuery.data ?? []).map((h) => {
@@ -433,6 +456,9 @@ export function HoldingsPage() {
           <CardHeader>
             <CardTitle className="text-sm text-muted-foreground">
               今日盈亏
+              {estimationTime && (
+                <span className="ml-1 text-[10px]">{estimationTime}</span>
+              )}
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -445,6 +471,9 @@ export function HoldingsPage() {
           <CardHeader>
             <CardTitle className="text-sm text-muted-foreground">
               今日盈亏%
+              {estimationTime && (
+                <span className="ml-1 text-[10px]">{estimationTime}</span>
+              )}
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -556,15 +585,21 @@ export function HoldingsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  {visibleColumns.map((c) => (
-                    <SortableHead
-                      key={c.key}
-                      label={c.label}
-                      active={sortKey === c.key}
-                      dir={sortDir}
-                      onClick={() => toggleSort(c.key)}
-                    />
-                  ))}
+                  {visibleColumns.map((c) => {
+                    let subtitle: string | undefined
+                    if (c.key === 'pnlToday' || c.key === 'pnlTodayPct') subtitle = estimationTime
+                    else if (c.key === 'latestNav') subtitle = navDateStr
+                    return (
+                      <SortableHead
+                        key={c.key}
+                        label={c.label}
+                        subtitle={subtitle}
+                        active={sortKey === c.key}
+                        dir={sortDir}
+                        onClick={() => toggleSort(c.key)}
+                      />
+                    )
+                  })}
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -702,11 +737,13 @@ function renderCell(key: SortKey, r: Row) {
 
 function SortableHead({
   label,
+  subtitle,
   active,
   dir,
   onClick,
 }: {
   label: string
+  subtitle?: string
   active: boolean
   dir: SortDir
   onClick: () => void
@@ -715,15 +752,22 @@ function SortableHead({
     <TableHead>
       <button
         onClick={onClick}
-        className="inline-flex items-center gap-1 hover:text-primary"
+        className="inline-flex flex-col items-start gap-0 hover:text-primary"
       >
-        {label}
-        {active &&
-          (dir === 'asc' ? (
-            <ChevronUpIcon className="size-3" />
-          ) : (
-            <ChevronDownIcon className="size-3" />
-          ))}
+        <span className="inline-flex items-center gap-1">
+          {label}
+          {active &&
+            (dir === 'asc' ? (
+              <ChevronUpIcon className="size-3" />
+            ) : (
+              <ChevronDownIcon className="size-3" />
+            ))}
+        </span>
+        {subtitle && (
+          <span className="text-[10px] font-normal text-muted-foreground">
+            {subtitle}
+          </span>
+        )}
       </button>
     </TableHead>
   )

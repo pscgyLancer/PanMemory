@@ -28,10 +28,11 @@ export function useLogout() {
   })
 }
 
-export function useMe() {
+export function useMe(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ['auth', 'me'],
     queryFn: () => api.get<{ username: string }>('/auth/me'),
+    enabled: options?.enabled,
   })
 }
 
