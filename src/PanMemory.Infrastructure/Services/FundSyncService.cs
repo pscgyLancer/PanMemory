@@ -18,14 +18,17 @@ public class FundSyncService : IFundSyncService
     private readonly PanMemoryDbContext _db;
     private readonly IFundNavClient _client;
     private readonly IFundEstimationClient _estimationClient;
+    private readonly IQdiiEstimationService _qdiiEstimation;
     private readonly ILogger<FundSyncService> _logger;
 
     public FundSyncService(PanMemoryDbContext db, IFundNavClient client,
-        IFundEstimationClient estimationClient, ILogger<FundSyncService> logger)
+        IFundEstimationClient estimationClient, IQdiiEstimationService qdiiEstimation,
+        ILogger<FundSyncService> logger)
     {
         _db = db;
         _client = client;
         _estimationClient = estimationClient;
+        _qdiiEstimation = qdiiEstimation;
         _logger = logger;
     }
 
@@ -47,8 +50,16 @@ public class FundSyncService : IFundSyncService
         var batchNavs = await _client.GetBatchEstimationsAsync(codes, ct);
         var navByCode = batchNavs.ToDictionary(e => e.FundCode);
 
+        // 3. QDII 自算估值（无盘中估值的 QDII 基金，通过持仓+股票行情加权）
+        var qdiiCodes = funds.Where(f => f.Name.Contains("QDII") && !byCode.ContainsKey(f.Code))
+            .Select(f => f.Code).ToList();
+        var qdiiEstimates = qdiiCodes.Count > 0
+            ? await _qdiiEstimation.EstimateBatchAsync(qdiiCodes, ct)
+            : new Dictionary<string, decimal>();
+
         var updated = 0;
         var fallback = 0;
+        var qdiiEstimated = 0;
         foreach (var fund in funds)
         {
             if (byCode.TryGetValue(fund.Code, out var est))
@@ -61,15 +72,26 @@ public class FundSyncService : IFundSyncService
             }
             else if (navByCode.TryGetValue(fund.Code, out var navEst))
             {
-                // 无盘中估值（QDII 等）→ 仅补漏净值，今日涨跌置 0
+                // 无盘中估值（QDII 等）→ 仅补漏净值
                 if (navEst.LastNavDate > fund.LatestNavDate)
                 {
                     fund.LatestNav = navEst.LastNav;
                     fund.LatestNavDate = navEst.LastNavDate;
                 }
-                fund.LatestChangePct = 0;
-                fund.LatestEstimation = null;
-                fund.LatestEstimationTime = null;
+                // QDII 自算估值覆盖 0
+                if (qdiiEstimates.TryGetValue(fund.Code, out var qdiiPct))
+                {
+                    fund.LatestChangePct = qdiiPct;
+                    fund.LatestEstimation = null;
+                    fund.LatestEstimationTime = DateTime.Now;
+                    qdiiEstimated++;
+                }
+                else
+                {
+                    fund.LatestChangePct = 0;
+                    fund.LatestEstimation = null;
+                    fund.LatestEstimationTime = null;
+                }
                 fallback++;
             }
             else
@@ -79,8 +101,8 @@ public class FundSyncService : IFundSyncService
         }
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("Estimation sync complete: {Updated} estimated, {Fallback} nav-fallback, {Total} total",
-            updated, fallback, funds.Count);
+        _logger.LogInformation("Estimation sync complete: {Updated} estimated, {Fallback} nav-fallback ({Qdii} qdii-estimated), {Total} total",
+            updated, fallback, qdiiEstimated, funds.Count);
     }
 
     public async Task SyncDailyNavAsync(CancellationToken ct = default)

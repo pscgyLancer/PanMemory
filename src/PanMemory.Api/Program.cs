@@ -62,9 +62,10 @@ builder.Services.ConfigureApplicationCookie(options =>
 builder.Services.AddScoped<IHoldingDerivationService, HoldingDerivationService>();
 builder.Services.AddHttpClient<IWorkdayCalendar, NagerDateWorkdayCalendar>();
 
-// 东方财富基金净值客户端 & 新浪盘中估值客户端 & 同步服务
+// 东方财富基金净值客户端 & 新浪盘中估值客户端 & QDII自算估值 & 同步服务
 builder.Services.AddHttpClient<IFundNavClient, EastMoneyFundNavClient>();
 builder.Services.AddHttpClient<IFundEstimationClient, SinaFundEstimationClient>();
+builder.Services.AddHttpClient<IQdiiEstimationService, QdiiEstimationService>();
 builder.Services.AddScoped<IFundSyncService, FundSyncService>();
 
 // BackgroundService 调度
