@@ -54,19 +54,25 @@ public class FundSyncService : IFundSyncService
             }
             else
             {
-                // 新浪未返回今日估值（QDII、停更基金等），用东财最新净值涨跌幅兜底
+                // 新浪未返回今日估值（QDII、停更基金等）
+                // 先清零今日涨跌，避免上次旧值残留误导
+                fund.LatestChangePct = 0;
                 // ponytail: 逐条调用东财 pingzhongdata，每条 ~100ms，24 条约 2s，30 分钟轮询间隔可接受
                 try
                 {
                     var navEst = await _client.GetEstimationAsync(fund.Code, ct);
-                    if (navEst?.EstimatedChangePct != null)
+                    if (navEst != null)
                     {
-                        fund.LatestChangePct = navEst.EstimatedChangePct;
-                        // 同时补漏净值（项目不常运行时 latestNav 可能很旧）
+                        // 补漏净值（启动时 SyncDailyNavAsync 可能已更新，但定时轮询时此处是唯一路径）
                         if (navEst.LastNavDate > fund.LatestNavDate)
                         {
                             fund.LatestNav = navEst.LastNav;
                             fund.LatestNavDate = navEst.LastNavDate;
+                        }
+                        // 仅当净值日期=今天（收盘后）才更新涨跌，旧日期的涨跌不代表今日
+                        if (navEst.LastNavDate == today && navEst.EstimatedChangePct != null)
+                        {
+                            fund.LatestChangePct = navEst.EstimatedChangePct;
                         }
                         fallback++;
                     }
@@ -75,6 +81,7 @@ public class FundSyncService : IFundSyncService
                 {
                     _logger.LogDebug(ex, "Estimation fallback failed for {Code}", fund.Code);
                 }
+                await Task.Delay(200, ct);
             }
         }
 
@@ -127,6 +134,8 @@ public class FundSyncService : IFundSyncService
             {
                 _logger.LogWarning(ex, "Failed to sync daily NAV for {Code}", fund.Code);
             }
+            // ponytail: 东财 pingzhongdata 限速 514，逐条间隔 200ms 避免触发
+            await Task.Delay(200, ct);
         }
 
         await _db.SaveChangesAsync(ct);
