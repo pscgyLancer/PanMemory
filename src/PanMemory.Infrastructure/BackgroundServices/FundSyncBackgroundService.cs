@@ -46,13 +46,15 @@ public class FundSyncBackgroundService : BackgroundService
         {
             using var scope = _sp.CreateScope();
             var syncSvc = scope.ServiceProvider.GetRequiredService<IFundSyncService>();
+            // 先补漏净值（latestNav 可能停留在多日前），再同步今日估值
+            await syncSvc.SyncDailyNavAsync(stoppingToken);
             await syncSvc.SyncEstimationAsync(stoppingToken);
             _lastEstimationAt = DateTime.Now;
-            _logger.LogInformation("Startup estimation sync complete");
+            _logger.LogInformation("Startup sync complete");
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Startup estimation sync failed, will retry next cycle");
+            _logger.LogWarning(ex, "Startup sync failed, will retry next cycle");
         }
 
         while (!stoppingToken.IsCancellationRequested)

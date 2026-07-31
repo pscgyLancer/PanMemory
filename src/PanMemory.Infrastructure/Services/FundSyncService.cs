@@ -62,6 +62,12 @@ public class FundSyncService : IFundSyncService
                     if (navEst?.EstimatedChangePct != null)
                     {
                         fund.LatestChangePct = navEst.EstimatedChangePct;
+                        // 同时补漏净值（项目不常运行时 latestNav 可能很旧）
+                        if (navEst.LastNavDate > fund.LatestNavDate)
+                        {
+                            fund.LatestNav = navEst.LastNav;
+                            fund.LatestNavDate = navEst.LastNavDate;
+                        }
                         fallback++;
                     }
                 }
@@ -89,29 +95,33 @@ public class FundSyncService : IFundSyncService
                 var est = await _client.GetEstimationAsync(fund.Code, ct);
                 if (est == null) continue;
 
-                // 用估算接口返回的 dwjz 作为当日净值（15:30 后该字段会更新为当日实际净值）
-                var todayNav = est.LastNav;
-                if (est.LastNavDate == today)
+                // 有更新的净值就写入（项目不常运行时补漏）
+                if (est.LastNavDate > fund.LatestNavDate)
                 {
-                    var existing = await _db.NavHistories.FindAsync(new object?[] { fund.Code, today }, ct);
+                    var existing = await _db.NavHistories.FindAsync(new object?[] { fund.Code, est.LastNavDate }, ct);
                     if (existing == null)
                     {
                         _db.NavHistories.Add(new NavHistory
                         {
                             FundCode = fund.Code,
-                            Date = today,
-                            UnitNav = todayNav,
+                            Date = est.LastNavDate,
+                            UnitNav = est.LastNav,
                             CumulativeNav = null,
                             ChangePct = est.EstimatedChangePct,
                         });
                     }
 
-                    fund.LatestNav = todayNav;
-                    fund.LatestNavDate = today;
+                    fund.LatestNav = est.LastNav;
+                    fund.LatestNavDate = est.LastNavDate;
                 }
-                fund.LatestChangePct = est.EstimatedChangePct;
-                fund.LatestEstimation = null; // 收盘后清空估算
-                fund.LatestEstimationTime = null;
+
+                // 仅当净值日期为今天（收盘后）时覆盖估值，避免盘中清掉实时估值
+                if (est.LastNavDate == today)
+                {
+                    fund.LatestChangePct = est.EstimatedChangePct;
+                    fund.LatestEstimation = null;
+                    fund.LatestEstimationTime = null;
+                }
             }
             catch (Exception ex)
             {

@@ -64,7 +64,7 @@ public class EastMoneyFundNavClient : IFundNavClient
             var last = arr[^1];
             // 实际结构: {x: <unix ms>, y: <单位净值>, equityReturn: <涨跌幅>, unitMoney: ""}
             var x = last.GetProperty("x").GetInt64();
-            var date = DateTimeOffset.FromUnixTimeMilliseconds(x).DateTime.Date;
+            var date = DateTimeOffset.FromUnixTimeMilliseconds(x).LocalDateTime.Date;
             var unitNav = last.GetProperty("y").GetDecimal();
             decimal? changePct = last.TryGetProperty("equityReturn", out var er) && er.ValueKind == JsonValueKind.Number
                 ? er.GetDecimal() : null;
