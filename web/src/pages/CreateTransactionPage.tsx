@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   useCreateTransaction,
+  useFund,
   useHolding,
   useHoldingCurrent,
 } from '@/hooks/queries'
@@ -41,7 +42,7 @@ const schema = z
     date: z.string().min(1, '请选择日期'),
     shares: z.coerce.number().refine((v) => v !== 0, '份额不能为 0'),
     pricePerShare: z.coerce.number().positive('单价必须 > 0'),
-    amount: z.coerce.number(),
+    amount: z.coerce.number().positive('金额必须 > 0'),
     fee: z.coerce.number().min(0, '费用 ≥ 0').default(0),
     note: z.string().optional(),
   })
@@ -75,6 +76,8 @@ export function CreateTransactionPage() {
   const holdingQuery = useHolding(Number.isNaN(holdingId) ? undefined : holdingId)
   const currentQuery = useHoldingCurrent(holdingId)
   const createMutation = useCreateTransaction()
+  const fundCode = holdingQuery.data?.fundCode
+  const fundQuery = useFund(fundCode ?? '')
 
   const {
     register,
@@ -98,26 +101,28 @@ export function CreateTransactionPage() {
   const type = watch('type')
   const shares = watch('shares')
   const pricePerShare = watch('pricePerShare')
+  const amount = watch('amount')
 
-  const autoAmount = useMemo(() => {
-    const s = Number(shares) || 0
+  // 自动填入最新净值（ADR-0014）
+  useEffect(() => {
+    const nav = fundQuery.data?.latestNav
+    if (nav && nav > 0) {
+      setValue('pricePerShare', nav)
+    }
+  }, [fundQuery.data?.latestNav, setValue])
+
+  // 金额 → 份额（金额为主输入，ADR-0014）
+  const autoShares = useMemo(() => {
+    const a = Number(amount) || 0
     const p = Number(pricePerShare) || 0
-    return Math.abs(s * p)
-  }, [shares, pricePerShare])
+    if (p === 0) return 0
+    const sign = type === 'Redemption' || type === 'ManualDividend' ? -1 : 1
+    return sign * Math.abs(a / p)
+  }, [amount, pricePerShare, type])
 
   useEffect(() => {
-    setValue('amount', autoAmount)
-  }, [autoAmount, setValue])
-
-  // 根据类型自动修正份额符号
-  useEffect(() => {
-    const sign = TRANSACTION_TYPES.find((t) => t.value === type)?.sharesSign
-    if (!sign) return
-    const cur = Number(shares) || 0
-    if (sign === 1 && cur < 0) setValue('shares', Math.abs(cur))
-    if (sign === -1 && cur > 0) setValue('shares', -Math.abs(cur))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [type])
+    setValue('shares', autoShares)
+  }, [autoShares, setValue])
 
   if (Number.isNaN(holdingId)) {
     showError('无效的持仓 ID')
@@ -213,21 +218,16 @@ export function CreateTransactionPage() {
                 )}
               </div>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="shares">
-                  份额
-                  {type === 'Redemption' || type === 'ManualDividend'
-                    ? '（负数）'
-                    : '（正数）'}
-                </Label>
+                <Label htmlFor="amount">金额</Label>
                 <Input
-                  id="shares"
+                  id="amount"
                   type="number"
                   step="0.01"
-                  {...register('shares')}
+                  {...register('amount')}
                 />
-                {errors.shares && (
+                {errors.amount && (
                   <p className="text-xs text-destructive">
-                    {errors.shares.message}
+                    {errors.amount.message}
                   </p>
                 )}
               </div>
@@ -235,7 +235,7 @@ export function CreateTransactionPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-2">
-                <Label htmlFor="pricePerShare">单价</Label>
+                <Label htmlFor="pricePerShare">单价（最新净值）</Label>
                 <Input
                   id="pricePerShare"
                   type="number"
@@ -249,16 +249,16 @@ export function CreateTransactionPage() {
                 )}
               </div>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="amount">金额（自动计算，可改）</Label>
+                <Label htmlFor="shares">份额（自动计算）</Label>
                 <Input
-                  id="amount"
+                  id="shares"
                   type="number"
                   step="0.01"
-                  {...register('amount')}
+                  {...register('shares')}
                 />
-                {errors.amount && (
+                {errors.shares && (
                   <p className="text-xs text-destructive">
-                    {errors.amount.message}
+                    {errors.shares.message}
                   </p>
                 )}
               </div>

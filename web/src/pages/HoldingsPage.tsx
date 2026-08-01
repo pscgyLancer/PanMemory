@@ -11,6 +11,7 @@ import {
   Settings2Icon,
   CheckIcon,
   GripVerticalIcon,
+  HistoryIcon,
 } from 'lucide-react'
 import {
   useAccounts,
@@ -628,6 +629,16 @@ export function HoldingsPage() {
                           >
                             <PencilIcon className="size-4" />
                             编辑
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              navigate(
+                                `/holdings/${r.holdingId}/transactions`,
+                              )
+                            }
+                          >
+                            <HistoryIcon className="size-4" />
+                            交易记录
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onClick={() =>

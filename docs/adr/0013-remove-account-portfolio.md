@@ -1,9 +1,10 @@
 # ADR-0013: 移除 Account/Portfolio 层级（养基宝模式）
 
-- **状态**: Accepted
+- **状态**: Rejected（被 [ADR-0014](0014-transaction-driven-holding.md) 推翻）
 - **日期**: 2026-07-28
 - **决策者**: Lance
 - **取代**: [ADR-0008](0008-multi-account-portfolio.md)
+- **被推翻原因**: 养基宝实际有 Account（多平台账户），用户确认保留 Account → Holding 两层结构
 
 ## 背景
 

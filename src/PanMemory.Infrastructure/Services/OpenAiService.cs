@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PanMemory.Domain.Dtos;
 using PanMemory.Domain.Services;
 using PanMemory.Infrastructure.Data;
 
@@ -71,6 +72,74 @@ public class OpenAiService : IAiService
                            "回答使用简体中文，使用 markdown 格式，结构清晰，不超过 800 字。";
         var userPrompt = BuildHoldingsText(holdings, "以下是今日持仓数据，请生成每日复盘：");
         return await SendAsync(systemPrompt, userPrompt, ct);
+    }
+
+    public async Task<List<ParsedHolding>> ParseHoldingsScreenshotAsync(byte[] imageBytes, string contentType, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_options.ApiKey)) return new List<ParsedHolding>();
+
+        var base64 = Convert.ToBase64String(imageBytes);
+        var dataUrl = $"data:{contentType};base64,{base64}";
+
+        var systemPrompt = "你是一个基金持仓截图解析助手。请从用户上传的持仓截图中提取每只基金的信息，以 JSON 数组格式返回。" +
+                           "每个元素包含：fundCode（基金代码，6位数字字符串）、fundName（基金名称）、marketValue（持有金额/市值，数字）、pnl（持有收益，数字，可为负）。" +
+                           "只返回 JSON 数组，不要 markdown 代码块，不要其他文字。如果无法识别基金代码，fundCode 填空字符串。";
+
+        var payload = new
+        {
+            model = _options.Model,
+            messages = new object[]
+            {
+                new { role = "system", content = systemPrompt },
+                new { role = "user", content = new object[]
+                {
+                    new { type = "text", text = "请解析这张持仓截图：" },
+                    new { type = "image_url", image_url = new { url = dataUrl } }
+                }},
+            },
+            max_tokens = _options.MaxTokens,
+            temperature = 0.2,
+        };
+
+        using var resp = await _httpClient.PostAsync("chat/completions", BuildJsonContent(payload), ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            _logger.LogError("OpenAI vision failed: {Status} {Body}", resp.StatusCode, text);
+            return new List<ParsedHolding>();
+        }
+
+        using var doc = JsonDocument.Parse(text);
+        var content = doc.RootElement
+            .GetProperty("choices")[0]
+            .GetProperty("message")
+            .GetProperty("content")
+            .GetString() ?? string.Empty;
+
+        return ParseHoldingsJson(content);
+    }
+
+    private static List<ParsedHolding> ParseHoldingsJson(string content)
+    {
+        var json = content.Trim();
+        // 去掉可能的 markdown 代码块包裹
+        if (json.StartsWith("```"))
+        {
+            var firstNewline = json.IndexOf('\n');
+            if (firstNewline > 0) json = json[(firstNewline + 1)..];
+            if (json.EndsWith("```")) json = json[..^3];
+            json = json.Trim();
+        }
+
+        try
+        {
+            var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            return JsonSerializer.Deserialize<List<ParsedHolding>>(json, options) ?? new List<ParsedHolding>();
+        }
+        catch
+        {
+            return new List<ParsedHolding>();
+        }
     }
 
     private async Task<string> SendAsync(string systemPrompt, string userPrompt, CancellationToken ct)

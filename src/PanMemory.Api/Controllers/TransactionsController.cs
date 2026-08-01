@@ -41,8 +41,8 @@ public class TransactionsController : ControllerBase
         [FromBody] CreateTransactionDto dto,
         CancellationToken ct)
     {
-        var holdingExists = await _db.Holdings.AnyAsync(h => h.Id == holdingId, ct);
-        if (!holdingExists) return NotFound(new { message = "持仓不存在" });
+        var holding = await _db.Holdings.FirstOrDefaultAsync(h => h.Id == holdingId, ct);
+        if (holding == null) return NotFound(new { message = "持仓不存在" });
 
         // DTO 层校验：申购 shares > 0，赎回 shares < 0
         switch (dto.Type)
@@ -66,6 +66,10 @@ public class TransactionsController : ControllerBase
         };
 
         _db.Transactions.Add(txn);
+
+        // ADR-0014: 交易驱动持仓变化
+        ApplyToHolding(holding, txn);
+
         await _db.SaveChangesAsync(ct);
 
         return CreatedAtAction(nameof(GetAll), new { holdingId }, ToDto(txn));
@@ -81,6 +85,32 @@ public class TransactionsController : ControllerBase
         _db.Transactions.Remove(txn);
         await _db.SaveChangesAsync(ct);
         return NoContent();
+    }
+
+    /// <summary>ADR-0014: 交易驱动持仓变化</summary>
+    private static void ApplyToHolding(Holding h, Transaction t)
+    {
+        switch (t.Type)
+        {
+            case TransactionType.Purchase:
+                h.CurrentMarketValue += t.Amount;
+                break;
+            case TransactionType.Redemption:
+                var oldMV = h.CurrentMarketValue;
+                h.CurrentMarketValue -= t.Amount;
+                // 按比例回收收益（加权平均法）
+                if (oldMV != 0)
+                    h.TotalPnl *= h.CurrentMarketValue / oldMV;
+                break;
+            case TransactionType.DividendReinvest:
+                h.CurrentMarketValue += t.Amount;
+                h.TotalPnl += t.Amount;
+                break;
+            case TransactionType.ManualDividend:
+                h.TotalPnl += t.Amount;
+                break;
+        }
+        h.UpdatedAt = DateTime.UtcNow;
     }
 
     private static TransactionDto ToDto(Transaction t) => new()

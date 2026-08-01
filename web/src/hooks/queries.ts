@@ -7,8 +7,12 @@ import { api } from '@/lib/api'
 import type {
   Account,
   Fund,
+  GlobalTransaction,
   Holding,
   HoldingView,
+  SyncApplyItem,
+  SyncApplyResult,
+  SyncParseItem,
   Transaction,
   TransactionType,
 } from '@/types/api'
@@ -215,6 +219,7 @@ export function useCreateTransaction() {
       api.post<Transaction>(`/holdings/${holdingId}/transactions`, body),
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: ['transactions', vars.holdingId] })
+      qc.invalidateQueries({ queryKey: ['transactions', 'global'] })
       qc.invalidateQueries({ queryKey: ['holdings', 'current', vars.holdingId] })
       qc.invalidateQueries({ queryKey: ['holdings'] })
     },
@@ -233,8 +238,51 @@ export function useDeleteTransaction() {
     }) => api.delete(`/holdings/${holdingId}/transactions/${txnId}`),
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: ['transactions', vars.holdingId] })
+      qc.invalidateQueries({ queryKey: ['transactions', 'global'] })
       qc.invalidateQueries({ queryKey: ['holdings', 'current', vars.holdingId] })
       qc.invalidateQueries({ queryKey: ['holdings'] })
+    },
+  })
+}
+
+// ============ Global Transactions (ADR-0014) ============
+
+export function useGlobalTransactions(filters?: {
+  fundCode?: string
+  type?: TransactionType
+}) {
+  const params = new URLSearchParams()
+  if (filters?.fundCode) params.set('fundCode', filters.fundCode)
+  if (filters?.type) params.set('type', filters.type)
+  const qs = params.toString()
+  return useQuery({
+    queryKey: ['transactions', 'global', filters?.fundCode, filters?.type],
+    queryFn: () =>
+      api.get<GlobalTransaction[]>(`/transactions${qs ? `?${qs}` : ''}`),
+  })
+}
+
+// ============ 截图同步 (ADR-0014) ============
+
+export function useSyncParse() {
+  return useMutation({
+    mutationFn: ({ file, accountId }: { file: File; accountId: number }) => {
+      const formData = new FormData()
+      formData.append('image', file)
+      formData.append('accountId', String(accountId))
+      return api.upload<{ items: SyncParseItem[] }>('/sync/parse', formData)
+    },
+  })
+}
+
+export function useSyncApply() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { accountId: number; items: SyncApplyItem[] }) =>
+      api.post<SyncApplyResult>('/sync/apply', body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['holdings'] })
+      qc.invalidateQueries({ queryKey: ['funds'] })
     },
   })
 }

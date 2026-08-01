@@ -18,7 +18,7 @@
 - **持仓 (Holding)**: 用户在某只基金上的当前持有状态。由 `InitialSnapshot ⊕ Σ Transactions` 派生（见 [ADR-0002](docs/adr/0002-data-model-mixed.md)）。
   - 字段：份额 (shares)、平均成本 (cost_per_share)、累计分红 (cumulative_dividend)
 - **期初快照 (Initial Snapshot)**: 用户初次录入的当前持仓状态，作为后续累加的起点。
-- **交易 (Transaction)**: 用户在某基金上的一次操作记录（申购/赎回/分红等）。
+- **交易 (Transaction)**: 用户在某基金上的一次操作记录（申购/赎回/分红等）。录入交易后自动更新持仓（见 [ADR-0014](docs/adr/0014-transaction-driven-holding.md)）。
 - **净值 (NAV)**: 单位净值，基金每份的价格。
 - **底仓 (Base Position)**: 目标市值 + 容差带。例如 "目标 10000 元 ± 10%"（见 [ADR-0004](docs/adr/0004-base-position-semantics.md)）。
 - **补仓 (Top-up)**: 当前市值 < 底仓下限（target × 0.9）时触发的买入提示
@@ -41,7 +41,7 @@
 
 ## v2/v3 路线图
 
-- **v2**: AI 集成（含今日操作建议 + 每日复盘 AI 版）、舆情分析、每基金独立选 snapshot/ledger 模式、货币基金、ETF 场内
+- **v2**: AI 集成（含今日操作建议 + 每日复盘 AI 版）、舆情分析、每基金独立选 snapshot/ledger 模式、货币基金、ETF 场内、交易截图批量加减仓、全局交易汇总统计 + 资金走势图
 - **v3+**: 股票盯盘（实时行情、盘中提示、WebSocket 推送）
 
 ## 待定义（TBD）

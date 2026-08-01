@@ -28,6 +28,12 @@ export function MainLayout() {
             <NavLink to="/" className="font-semibold hover:text-primary">
               持仓
             </NavLink>
+            <NavLink to="/transactions" className="font-semibold hover:text-primary">
+              交易记录
+            </NavLink>
+            <NavLink to="/sync" className="font-semibold hover:text-primary">
+              截图同步
+            </NavLink>
             <NavLink to="/accounts" className="font-semibold hover:text-primary">
               账户
             </NavLink>

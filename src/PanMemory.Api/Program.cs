@@ -68,6 +68,10 @@ builder.Services.AddHttpClient<IFundEstimationClient, SinaFundEstimationClient>(
 builder.Services.AddHttpClient<IQdiiEstimationService, QdiiEstimationService>();
 builder.Services.AddScoped<IFundSyncService, FundSyncService>();
 
+// AI 服务（OpenAI 兼容网关，支持视觉解析持仓截图 ADR-0014）
+builder.Services.Configure<AiOptions>(builder.Configuration.GetSection(AiOptions.SectionName));
+builder.Services.AddHttpClient<IAiService, OpenAiService>();
+
 // BackgroundService 调度
 builder.Services.AddHostedService<FundSyncBackgroundService>();
 

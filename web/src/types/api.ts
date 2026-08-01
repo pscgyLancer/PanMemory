@@ -58,3 +58,46 @@ export interface Transaction {
   note?: string
 }
 
+export interface GlobalTransaction {
+  id: number
+  holdingId: number
+  fundCode: string
+  fundName: string
+  accountName: string
+  date: string
+  type: TransactionType
+  shares: number
+  pricePerShare: number
+  amount: number
+  fee: number
+  note?: string
+}
+
+// 截图同步（ADR-0014）
+export interface SyncParseItem {
+  fundCode: string
+  fundName: string
+  marketValue: number
+  pnl: number
+  holdingId: number | null
+  exists: boolean
+}
+
+export type SyncAction = 'update' | 'create' | 'skip'
+
+export interface SyncApplyItem {
+  fundCode: string
+  fundName: string
+  marketValue: number
+  pnl: number
+  action: SyncAction
+  holdingId: number | null
+}
+
+export interface SyncApplyResult {
+  updated: number
+  created: number
+  skipped: number
+  errors: string[]
+}
+
