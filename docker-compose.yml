@@ -1,0 +1,31 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: panmemory-api
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # 直接填写外部 MySQL 连接串（.env 中配置 DB_CONNECTION）
+      ConnectionStrings__DefaultConnection: ${DB_CONNECTION:?请在 .env 设置 DB_CONNECTION}
+      Auth__AdminUsername: ${ADMIN_USERNAME:-admin}
+      Auth__AdminPassword: ${ADMIN_PASSWORD:?请在 .env 设置 ADMIN_PASSWORD}
+      # AI 可选：不填 AI_API_KEY 则 AI 功能自动禁用
+      AI__BaseUrl: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI__ApiKey: ${AI_API_KEY:-}
+      AI__Model: ${AI_MODEL:-gpt-4o-mini}
+    # 仅在容器网络内暴露，由 web/nginx 反代，不映射到宿主机
+    expose:
+      - "8080"
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: panmemory-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-5556}:80"

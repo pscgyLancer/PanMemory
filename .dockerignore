@@ -1,0 +1,31 @@
+# .NET 构建产物
+**/bin/
+**/obj/
+
+# 前端依赖与构建产物（容器内重新构建）
+**/node_modules/
+web/dist/
+
+# 版本控制与工具目录
+.git/
+.gitignore
+.scratch/
+.claude/
+.trae/
+.trae-cn/
+
+# 日志
+**/logs/
+*.log
+
+# 测试项目（后端构建不需要）
+tests/
+
+# 文档（构建不需要）
+docs/
+*.md
+
+# 环境变量（避免密钥进入构建上下文）
+.env
+.env.*
+!.env.example

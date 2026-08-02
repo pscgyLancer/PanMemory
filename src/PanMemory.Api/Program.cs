@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using PanMemory.Domain.Services;
@@ -88,6 +89,17 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
+
+// 反向代理感知：读取 X-Forwarded-Proto/For。
+// Production 下 Cookie 为 SecurePolicy=Always，nginx 终端 HTTPS 后必须靠此识别原始协议，否则登录 Cookie 不下发。
+// Docker 网络中代理 IP 非回环，清空已知代理列表以信任上游 nginx。
+var forwardedOptions = new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+};
+forwardedOptions.KnownProxies.Clear();
+forwardedOptions.KnownNetworks.Clear();
+app.UseForwardedHeaders(forwardedOptions);
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
