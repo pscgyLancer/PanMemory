@@ -1,14 +1,15 @@
 # ===== PanMemory 前端（pnpm + Vite 构建 → Nginx 托管）=====
 # 构建上下文为仓库根目录（docker-compose 中 context: .）
 
-FROM node:22-alpine AS build
+# 构建阶段用 node:24-slim（Debian/glibc）：对齐本地 node 24，且避开 alpine/musl 下 rolldown 原生模块加载问题（构建阶段镜像大小不影响最终产物）
+FROM node:24-slim AS build
 WORKDIR /app
 
 # 国内服务器加速：npm/pnpm 改用 npmmirror 镜像源
 RUN npm config set registry https://registry.npmmirror.com
 
-# pnpm-workspace.yaml 用了 overrides（pnpm 10 语法），lockfileVersion 9.0 为 9/10 共用 → 固定 pnpm 10
-RUN npm install -g pnpm@10 && pnpm config set registry https://registry.npmmirror.com
+# 固定与本地开发一致的 pnpm 11.17.0（pnpm-workspace.yaml 仅含 overrides 无 packages 字段，需 pnpm 10+；版本以 package.json 的 packageManager 为准）
+RUN npm install -g pnpm@11.17.0 && pnpm config set registry https://registry.npmmirror.com
 
 # 先复制依赖清单安装，利用层缓存
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
