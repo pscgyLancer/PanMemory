@@ -19,21 +19,30 @@ public class FundSyncService : IFundSyncService
     private readonly IFundNavClient _client;
     private readonly IFundEstimationClient _estimationClient;
     private readonly IQdiiEstimationService _qdiiEstimation;
+    private readonly IWorkdayCalendar _calendar;
     private readonly ILogger<FundSyncService> _logger;
 
     public FundSyncService(PanMemoryDbContext db, IFundNavClient client,
         IFundEstimationClient estimationClient, IQdiiEstimationService qdiiEstimation,
-        ILogger<FundSyncService> logger)
+        IWorkdayCalendar calendar, ILogger<FundSyncService> logger)
     {
         _db = db;
         _client = client;
         _estimationClient = estimationClient;
         _qdiiEstimation = qdiiEstimation;
+        _calendar = calendar;
         _logger = logger;
     }
 
     public async Task SyncEstimationAsync(CancellationToken ct = default)
     {
+        // 非交易日无盘中估值，跳过以免把每日涨幅（LatestChangePct）清零
+        if (!_calendar.IsWorkday(DateTime.Today))
+        {
+            _logger.LogInformation("Skip estimation sync: {Date} is not a trading day", DateTime.Today);
+            return;
+        }
+
         var funds = await _db.Funds.ToListAsync(ct);
         _logger.LogInformation("Syncing estimation for {Count} funds", funds.Count);
 
@@ -122,6 +131,13 @@ public class FundSyncService : IFundSyncService
             // 有更新的净值就写入（项目不常运行时补漏）
             if (est.LastNavDate > fund.LatestNavDate)
             {
+                // 昨日涨幅 = 新净值日之前最近一个净值日的涨跌幅
+                fund.PreviousChangePct = await _db.NavHistories.AsNoTracking()
+                    .Where(n => n.FundCode == fund.Code && n.Date < est.LastNavDate)
+                    .OrderByDescending(n => n.Date)
+                    .Select(n => n.ChangePct)
+                    .FirstOrDefaultAsync(ct);
+
                 var existing = await _db.NavHistories.FindAsync(new object?[] { fund.Code, est.LastNavDate }, ct);
                 if (existing == null)
                 {

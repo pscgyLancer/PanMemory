@@ -121,6 +121,7 @@ public class FundsController : ControllerBase
         LatestNavDate = f.LatestNavDate,
         LatestEstimation = f.LatestEstimation,
         LatestEstimationTime = f.LatestEstimationTime,
-        LatestChangePct = f.LatestChangePct
+        LatestChangePct = f.LatestChangePct,
+        PreviousChangePct = f.PreviousChangePct
     };
 }

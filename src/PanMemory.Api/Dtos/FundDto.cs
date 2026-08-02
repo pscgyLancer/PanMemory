@@ -13,6 +13,7 @@ public class FundDto
     public decimal? LatestEstimation { get; set; }
     public DateTime? LatestEstimationTime { get; set; }
     public decimal? LatestChangePct { get; set; }
+    public decimal? PreviousChangePct { get; set; }
 }
 
 public class CreateFundDto

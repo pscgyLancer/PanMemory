@@ -74,6 +74,7 @@ type Row = {
   pnlTotalPct: number
   pnlToday: number
   pnlTodayPct: number
+  previousChangePct?: number
   currentShares: number
   currentCost: number
   costPerShare?: number
@@ -91,6 +92,7 @@ type SortKey =
   | 'pnlTotalPct'
   | 'pnlToday'
   | 'pnlTodayPct'
+  | 'previousChangePct'
   | 'currentShares'
   | 'costPerShare'
   | 'holdingDays'
@@ -115,6 +117,7 @@ const ALL_COLUMNS: ColumnConfig[] = [
   { key: 'pnlTotal', label: '持有收益', visible: true, sortable: true },
   { key: 'pnlTotalPct', label: '总涨跌%', visible: true, sortable: true },
   { key: 'pnlToday', label: '今日涨跌', visible: true, sortable: true },
+  { key: 'previousChangePct', label: '昨日涨幅', visible: true, sortable: true },
   { key: 'pnlTodayPct', label: '今日涨跌%', visible: false, sortable: true },
   { key: 'currentShares', label: '持有份额', visible: false, sortable: true },
   { key: 'costPerShare', label: '成本单价', visible: false, sortable: true },
@@ -268,6 +271,7 @@ export function HoldingsPage() {
         pnlTotalPct: v?.pnlTotalPct ?? 0,
         pnlToday: v?.pnlToday ?? 0,
         pnlTodayPct: v?.pnlTodayPct ?? 0,
+        previousChangePct: fund?.previousChangePct,
         currentShares,
         currentCost,
         costPerShare,
@@ -347,6 +351,10 @@ export function HoldingsPage() {
         case 'pnlTodayPct':
           aVal = a.pnlTodayPct
           bVal = b.pnlTodayPct
+          break
+        case 'previousChangePct':
+          aVal = a.previousChangePct ?? 0
+          bVal = b.previousChangePct ?? 0
           break
         case 'currentShares':
           aVal = a.currentShares
@@ -662,6 +670,7 @@ export function HoldingsPage() {
                                   `当前成本：${formatCurrency(r.currentCost)}`,
                                   `成本单价：${r.costPerShare != null ? formatNumber(r.costPerShare, 4) : '—'}`,
                                   `今日盈亏：${formatCurrency(r.pnlToday)} (${formatPercent(r.pnlTodayPct)})`,
+                                  `昨日涨幅：${r.previousChangePct != null ? formatPercent(r.previousChangePct / 100) : '—'}`,
                                   `累计盈亏：${formatCurrency(r.pnlTotal)} (${formatPercent(r.pnlTotalPct)})`,
                                   `买入日期：${r.firstBuyDate}`,
                                   `持有天数：${r.holdingDays}`,
@@ -734,6 +743,14 @@ function renderCell(key: SortKey, r: Row) {
         <span className={colorClass(r.pnlTodayPct)}>
           {formatPercent(r.pnlTodayPct)}
         </span>
+      )
+    case 'previousChangePct':
+      return r.previousChangePct != null ? (
+        <span className={colorClass(r.previousChangePct)}>
+          {formatPercent(r.previousChangePct / 100)}
+        </span>
+      ) : (
+        '—'
       )
     case 'currentShares':
       return formatNumber(r.currentShares, 2)

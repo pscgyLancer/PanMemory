@@ -7,6 +7,7 @@ export interface Fund {
   latestEstimation?: number
   latestEstimationTime?: string
   latestChangePct?: number
+  previousChangePct?: number
 }
 
 export interface Account {

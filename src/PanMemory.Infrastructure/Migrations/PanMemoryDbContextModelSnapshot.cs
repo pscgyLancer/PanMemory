@@ -270,6 +270,10 @@ namespace PanMemory.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
 
+                    b.Property<decimal?>("PreviousChangePct")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("decimal(6,2)");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasMaxLength(20)
