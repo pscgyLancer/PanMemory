@@ -100,7 +100,7 @@ export function SyncPage() {
           <div className="flex flex-wrap items-end gap-4">
             <div className="flex flex-col gap-1.5">
               <span className="text-sm font-medium">目标账户</span>
-              <Select value={accountId} onValueChange={setAccountId}>
+              <Select value={accountId} onValueChange={(v) => setAccountId(v as string)}>
                 <SelectTrigger className="w-48">
                   <SelectValue placeholder="选择账户" />
                 </SelectTrigger>

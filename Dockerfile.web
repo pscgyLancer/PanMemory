@@ -4,8 +4,11 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 
-# lockfileVersion 9.0 → 固定 pnpm 9
-RUN npm install -g pnpm@9
+# 国内服务器加速：npm/pnpm 改用 npmmirror 镜像源
+RUN npm config set registry https://registry.npmmirror.com
+
+# pnpm-workspace.yaml 用了 overrides（pnpm 10 语法），lockfileVersion 9.0 为 9/10 共用 → 固定 pnpm 10
+RUN npm install -g pnpm@10 && pnpm config set registry https://registry.npmmirror.com
 
 # 先复制依赖清单安装，利用层缓存
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./

@@ -43,7 +43,7 @@ const schema = z
     shares: z.coerce.number().refine((v) => v !== 0, '份额不能为 0'),
     pricePerShare: z.coerce.number().positive('单价必须 > 0'),
     amount: z.coerce.number().positive('金额必须 > 0'),
-    fee: z.coerce.number().min(0, '费用 ≥ 0').default(0),
+    fee: z.coerce.number().min(0, '费用 ≥ 0'),
     note: z.string().optional(),
   })
   .superRefine((data, ctx) => {
@@ -99,7 +99,6 @@ export function CreateTransactionPage() {
   })
 
   const type = watch('type')
-  const shares = watch('shares')
   const pricePerShare = watch('pricePerShare')
   const amount = watch('amount')
 

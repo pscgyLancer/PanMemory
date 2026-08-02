@@ -49,7 +49,7 @@ export function GlobalTransactionsPage() {
       <div className="flex items-center gap-2">
         <h1 className="text-lg font-semibold">交易记录</h1>
         <div className="ml-auto">
-          <Select value={typeFilter} onValueChange={setTypeFilter}>
+          <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as string)}>
             <SelectTrigger className="w-32">
               <SelectValue />
             </SelectTrigger>
