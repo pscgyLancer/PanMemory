@@ -25,20 +25,17 @@ export function MainLayout() {
       <header className="border-b">
         <div className="container mx-auto flex h-14 items-center px-4">
           <nav className="flex items-center gap-4">
-            <NavLink to="/" className="font-semibold hover:text-primary">
-              持仓
-            </NavLink>
-            <NavLink to="/transactions" className="font-semibold hover:text-primary">
-              交易记录
-            </NavLink>
-            <NavLink to="/sync" className="font-semibold hover:text-primary">
-              截图同步
-            </NavLink>
-            <NavLink to="/accounts" className="font-semibold hover:text-primary">
-              账户
+            <NavLink to="/" end className="font-semibold hover:text-primary">
+              基金
             </NavLink>
           </nav>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-4">
+            <NavLink
+              to="/accounts"
+              className="text-sm text-muted-foreground hover:text-primary"
+            >
+              账户管理
+            </NavLink>
             <button
               onClick={handleLogout}
               className="text-sm text-muted-foreground hover:text-primary"

@@ -155,12 +155,10 @@ public class FundSyncService : IFundSyncService
                 fund.LatestNavDate = est.LastNavDate;
             }
 
-            // 仅当净值日期为今天（收盘后）时覆盖估值，避免盘中清掉实时估值
-            if (est.LastNavDate == today)
+            // 始终更新真实净值涨跌幅（NAVCHGRT），与估值分离
+            if (est.NavChangePct.HasValue)
             {
-                fund.LatestChangePct = est.EstimatedChangePct;
-                fund.LatestEstimation = null;
-                fund.LatestEstimationTime = null;
+                fund.LatestNavChangePct = est.NavChangePct;
             }
         }
 

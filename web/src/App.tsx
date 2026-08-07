@@ -3,14 +3,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MainLayout } from './components/layout/MainLayout'
 import { ProtectedRoute } from './components/auth/ProtectedRoute'
 import { LoginPage } from './pages/LoginPage'
-import { HoldingsPage } from './pages/HoldingsPage'
+import { FundsPage } from './pages/FundsPage'
 import { AccountsPage } from './pages/AccountsPage'
+import { GlobalTransactionsPage } from './pages/GlobalTransactionsPage'
 import { CreateHoldingPage } from './pages/CreateHoldingPage'
 import { EditHoldingPage } from './pages/EditHoldingPage'
 import { CreateTransactionPage } from './pages/CreateTransactionPage'
 import { TransactionHistoryPage } from './pages/TransactionHistoryPage'
-import { GlobalTransactionsPage } from './pages/GlobalTransactionsPage'
-import { SyncPage } from './pages/SyncPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,10 +34,9 @@ function App() {
               </ProtectedRoute>
             }
           >
-            <Route path="/" element={<HoldingsPage />} />
-            <Route path="/accounts" element={<AccountsPage />} />
+            <Route path="/" element={<FundsPage />} />
             <Route path="/transactions" element={<GlobalTransactionsPage />} />
-            <Route path="/sync" element={<SyncPage />} />
+            <Route path="/accounts" element={<AccountsPage />} />
             <Route path="/holdings/new" element={<CreateHoldingPage />} />
             <Route path="/holdings/:id/edit" element={<EditHoldingPage />} />
             <Route

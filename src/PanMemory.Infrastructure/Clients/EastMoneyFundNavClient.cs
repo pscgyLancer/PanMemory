@@ -75,6 +75,7 @@ public class EastMoneyFundNavClient : IFundNavClient
                             LastNavDate = pdate ?? default,
                             EstimatedNav = gsz,
                             EstimatedChangePct = gszzl ?? navChgRt, // 有估值取估值涨跌，无估值取净值日涨跌
+                            NavChangePct = navChgRt,
                             EstimatedTime = gztime,
                         });
                     }

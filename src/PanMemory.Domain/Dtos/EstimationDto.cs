@@ -8,5 +8,7 @@ public class EstimationDto
     public decimal LastNav { get; set; }
     public decimal? EstimatedNav { get; set; }
     public decimal? EstimatedChangePct { get; set; }
+    /// <summary>净值日涨跌幅（NAVCHGRT），与估值涨跌分离</summary>
+    public decimal? NavChangePct { get; set; }
     public DateTime? EstimatedTime { get; set; }
 }

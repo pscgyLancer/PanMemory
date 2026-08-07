@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useGlobalTransactions } from '@/hooks/queries'
+import { PortfolioSummary } from '@/components/PortfolioSummary'
 import type { TransactionType } from '@/types/api'
 import {
   Card,
@@ -46,6 +47,7 @@ export function GlobalTransactionsPage() {
 
   return (
     <div className="flex flex-col gap-4">
+      <PortfolioSummary />
       <div className="flex items-center gap-2">
         <h1 className="text-lg font-semibold">交易记录</h1>
         <div className="ml-auto">

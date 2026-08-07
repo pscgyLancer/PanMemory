@@ -7,6 +7,7 @@ export interface Fund {
   latestEstimation?: number
   latestEstimationTime?: string
   latestChangePct?: number
+  latestNavChangePct?: number
   previousChangePct?: number
 }
 
@@ -35,10 +36,19 @@ export interface HoldingView {
   currentShares: number
   currentMarketValue: number
   currentCost: number
+  latestEstimation?: number
   pnlToday: number
   pnlTodayPct: number
+  estimatedPnlToday: number
+  estimatedPnlTodayPct: number
   pnlTotal: number
   pnlTotalPct: number
+  weekReturn: number
+  weekReturnPct: number
+  monthReturn: number
+  monthReturnPct: number
+  yearReturn: number
+  yearReturnPct: number
   latestTransactionDate: string | null
   transactionCount: number
   firstBuyDate: string

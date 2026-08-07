@@ -12,6 +12,7 @@ import {
   CheckIcon,
   GripVerticalIcon,
   HistoryIcon,
+  CameraIcon,
 } from 'lucide-react'
 import {
   useAccounts,
@@ -21,14 +22,10 @@ import {
   useFunds,
 } from '@/hooks/queries'
 import { useAutoRefresh } from '@/hooks/useAutoRefresh'
+import { SyncDialog } from '@/components/SyncDialog'
 import { RefreshControls } from '@/components/RefreshControls'
 import type { Fund, HoldingView } from '@/types/api'
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import {
   Table,
   TableBody,
@@ -59,6 +56,16 @@ import {
 } from '@/lib/format'
 import { showSuccess, showApiError } from '@/lib/toast'
 import { ApiError } from '@/lib/api'
+import { useUiStore } from '@/stores/ui'
+
+const HIDDEN = '****'
+
+// 需要隐藏的金额类列
+const AMOUNT_KEYS: Set<SortKey> = new Set([
+  'currentMarketValue', 'currentCost', 'pnlTotal',
+  'pnlToday', 'estimatedPnlToday',
+  'weekReturn', 'monthReturn', 'yearReturn',
+])
 
 // ============ 列定义 ============
 
@@ -69,15 +76,24 @@ type Row = {
   fundCode: string
   fundName: string
   latestNav?: number
+  latestNavDate?: string
+  estimatedPnlToday: number
+  estimatedPnlTodayPct: number
   currentMarketValue: number
   pnlTotal: number
   pnlTotalPct: number
   pnlToday: number
   pnlTodayPct: number
-  previousChangePct?: number
   currentShares: number
   currentCost: number
   costPerShare?: number
+  portfolioWeight: number
+  weekReturn: number
+  weekReturnPct: number
+  monthReturn: number
+  monthReturnPct: number
+  yearReturn: number
+  yearReturnPct: number
   holdingDays: number
   firstBuyDate: string
 }
@@ -87,14 +103,23 @@ type SortKey =
   | 'fundCode'
   | 'fundName'
   | 'latestNav'
+  | 'estimatedPnlToday'
+  | 'estimatedPnlTodayPct'
   | 'currentMarketValue'
   | 'pnlTotal'
   | 'pnlTotalPct'
   | 'pnlToday'
   | 'pnlTodayPct'
-  | 'previousChangePct'
   | 'currentShares'
+  | 'currentCost'
   | 'costPerShare'
+  | 'portfolioWeight'
+  | 'weekReturn'
+  | 'weekReturnPct'
+  | 'monthReturn'
+  | 'monthReturnPct'
+  | 'yearReturn'
+  | 'yearReturnPct'
   | 'holdingDays'
   | 'firstBuyDate'
 
@@ -113,12 +138,21 @@ const ALL_COLUMNS: ColumnConfig[] = [
   { key: 'fundCode', label: '基金代码', visible: true, sortable: true },
   { key: 'fundName', label: '基金名称', visible: true, sortable: true },
   { key: 'latestNav', label: '最新净值', visible: true, sortable: true },
+  { key: 'estimatedPnlToday', label: '估算收益', visible: true, sortable: true },
+  { key: 'estimatedPnlTodayPct', label: '估算涨幅', visible: true, sortable: true },
   { key: 'currentMarketValue', label: '持有金额', visible: true, sortable: true },
+  { key: 'currentCost', label: '持有成本', visible: true, sortable: true },
   { key: 'pnlTotal', label: '持有收益', visible: true, sortable: true },
   { key: 'pnlTotalPct', label: '总涨跌%', visible: true, sortable: true },
-  { key: 'pnlToday', label: '今日涨跌', visible: true, sortable: true },
-  { key: 'previousChangePct', label: '昨日涨幅', visible: true, sortable: true },
-  { key: 'pnlTodayPct', label: '今日涨跌%', visible: false, sortable: true },
+  { key: 'pnlToday', label: '今日收益', visible: true, sortable: true },
+  { key: 'pnlTodayPct', label: '今日涨幅', visible: false, sortable: true },
+  { key: 'portfolioWeight', label: '持仓占比', visible: true, sortable: true },
+  { key: 'weekReturn', label: '本周收益', visible: true, sortable: true },
+  { key: 'weekReturnPct', label: '本周收益%', visible: false, sortable: true },
+  { key: 'monthReturn', label: '本月收益', visible: true, sortable: true },
+  { key: 'monthReturnPct', label: '本月收益%', visible: false, sortable: true },
+  { key: 'yearReturn', label: '今年收益', visible: false, sortable: true },
+  { key: 'yearReturnPct', label: '今年涨幅', visible: true, sortable: true },
   { key: 'currentShares', label: '持有份额', visible: false, sortable: true },
   { key: 'costPerShare', label: '成本单价', visible: false, sortable: true },
   { key: 'holdingDays', label: '持有天数', visible: false, sortable: true },
@@ -187,6 +221,7 @@ export function HoldingsPage() {
   const [colPrefs, setColPrefs] = useState<ColumnPrefs>(() => loadColumnPrefs())
   const visibleCols = useMemo(() => new Set(colPrefs.visible), [colPrefs])
   const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const [syncOpen, setSyncOpen] = useState(false)
   const { refresh } = useAutoRefresh()
 
   useEffect(() => {
@@ -226,6 +261,7 @@ export function HoldingsPage() {
   }, [fundsQuery.data])
 
   const deleteHolding = useDeleteHolding()
+  const { hideAmounts } = useUiStore()
 
   // 表头日期：最新估值时间 & 最新净值日期
   const estimationTime = useMemo(() => {
@@ -252,7 +288,7 @@ export function HoldingsPage() {
 
   // 构建行
   const allRows: Row[] = useMemo(() => {
-    return (holdingsQuery.data ?? []).map((h) => {
+    const raw = (holdingsQuery.data ?? []).map((h) => {
       const v = viewMap.get(h.id)
       const fund = fundMap[h.fundCode]
       const currentShares = v?.currentShares ?? 0
@@ -266,19 +302,33 @@ export function HoldingsPage() {
         fundCode: h.fundCode,
         fundName: v?.fundName ?? h.fundCode,
         latestNav: fund?.latestNav,
+        latestNavDate: fund?.latestNavDate,
+        estimatedPnlToday: v?.estimatedPnlToday ?? 0,
+        estimatedPnlTodayPct: v?.estimatedPnlTodayPct ?? 0,
         currentMarketValue: v?.currentMarketValue ?? h.currentMarketValue,
         pnlTotal: v?.pnlTotal ?? h.totalPnl,
         pnlTotalPct: v?.pnlTotalPct ?? 0,
         pnlToday: v?.pnlToday ?? 0,
         pnlTodayPct: v?.pnlTodayPct ?? 0,
-        previousChangePct: fund?.previousChangePct,
         currentShares,
         currentCost,
         costPerShare,
+        portfolioWeight: 0,
+        weekReturn: v?.weekReturn ?? 0,
+        weekReturnPct: v?.weekReturnPct ?? 0,
+        monthReturn: v?.monthReturn ?? 0,
+        monthReturnPct: v?.monthReturnPct ?? 0,
+        yearReturn: v?.yearReturn ?? 0,
+        yearReturnPct: v?.yearReturnPct ?? 0,
         holdingDays: v?.holdingDays ?? 0,
         firstBuyDate: h.firstBuyDate,
       }
     })
+    const total = raw.reduce((s, r) => s + r.currentMarketValue, 0)
+    return raw.map((r) => ({
+      ...r,
+      portfolioWeight: total > 0 ? r.currentMarketValue / total : 0,
+    }))
   }, [holdingsQuery.data, viewMap, fundMap, accountMap])
 
   // 账户筛选
@@ -287,27 +337,6 @@ export function HoldingsPage() {
     const id = Number(accountFilter)
     return allRows.filter((r) => r.accountId === id)
   }, [allRows, accountFilter])
-
-  // 聚合指标（基于筛选后的行）
-  const summary = useMemo(() => {
-    let pnlToday = 0
-    let pnlTotal = 0
-    let currentMarketValue = 0
-    for (const r of filteredRows) {
-      pnlToday += r.pnlToday ?? 0
-      pnlTotal += r.pnlTotal ?? 0
-      currentMarketValue += r.currentMarketValue ?? 0
-    }
-    const yesterdayMarketValue = currentMarketValue - pnlToday
-    const pnlTodayPct =
-      yesterdayMarketValue > 0 ? pnlToday / yesterdayMarketValue : 0
-    return {
-      currentMarketValue,
-      pnlTotal,
-      pnlToday,
-      pnlTodayPct,
-    }
-  }, [filteredRows])
 
   // 排序
   const rows = useMemo(() => {
@@ -352,17 +381,45 @@ export function HoldingsPage() {
           aVal = a.pnlTodayPct
           bVal = b.pnlTodayPct
           break
-        case 'previousChangePct':
-          aVal = a.previousChangePct ?? 0
-          bVal = b.previousChangePct ?? 0
-          break
         case 'currentShares':
           aVal = a.currentShares
           bVal = b.currentShares
           break
+        case 'currentCost':
+          aVal = a.currentCost
+          bVal = b.currentCost
+          break
         case 'costPerShare':
           aVal = a.costPerShare ?? 0
           bVal = b.costPerShare ?? 0
+          break
+        case 'portfolioWeight':
+          aVal = a.portfolioWeight
+          bVal = b.portfolioWeight
+          break
+        case 'weekReturn':
+          aVal = a.weekReturn
+          bVal = b.weekReturn
+          break
+        case 'weekReturnPct':
+          aVal = a.weekReturnPct
+          bVal = b.weekReturnPct
+          break
+        case 'monthReturn':
+          aVal = a.monthReturn
+          bVal = b.monthReturn
+          break
+        case 'monthReturnPct':
+          aVal = a.monthReturnPct
+          bVal = b.monthReturnPct
+          break
+        case 'yearReturn':
+          aVal = a.yearReturn
+          bVal = b.yearReturn
+          break
+        case 'yearReturnPct':
+          aVal = a.yearReturnPct
+          bVal = b.yearReturnPct
           break
         case 'holdingDays':
           aVal = a.holdingDays
@@ -371,6 +428,14 @@ export function HoldingsPage() {
         case 'firstBuyDate':
           aVal = a.firstBuyDate
           bVal = b.firstBuyDate
+          break
+        case 'estimatedPnlToday':
+          aVal = a.estimatedPnlToday
+          bVal = b.estimatedPnlToday
+          break
+        case 'estimatedPnlTodayPct':
+          aVal = a.estimatedPnlTodayPct
+          bVal = b.estimatedPnlTodayPct
           break
       }
       if (aVal < bVal) return sortDir === 'asc' ? -1 : 1
@@ -435,66 +500,6 @@ export function HoldingsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 4 指标卡片 */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">
-              总市值
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-xl font-semibold">
-              {formatCurrency(summary.currentMarketValue)}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">
-              总收益
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className={`text-xl font-semibold ${colorClass(summary.pnlTotal)}`}>
-              {formatCurrency(summary.pnlTotal)}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">
-              今日盈亏
-              {estimationTime && (
-                <span className="ml-1 text-[10px]">{estimationTime}</span>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className={`text-xl font-semibold ${colorClass(summary.pnlToday)}`}>
-              {formatCurrency(summary.pnlToday)}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">
-              今日盈亏%
-              {estimationTime && (
-                <span className="ml-1 text-[10px]">{estimationTime}</span>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div
-              className={`text-xl font-semibold ${colorClass(summary.pnlTodayPct)}`}
-            >
-              {formatPercent(summary.pnlTodayPct)}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
       {/* 工具栏 */}
       <div className="flex flex-wrap items-center gap-2">
         {/* 账户 Tab 切换 */}
@@ -564,6 +569,16 @@ export function HoldingsPage() {
             </PopoverContent>
           </Popover>
 
+          <Button variant="outline" onClick={() => setSyncOpen(true)}>
+            <CameraIcon className="size-4" />
+            截图同步
+          </Button>
+
+          <Button variant="outline" onClick={() => navigate('/transactions')}>
+            <HistoryIcon className="size-4" />
+            交易记录
+          </Button>
+
           <Button
             onClick={() =>
               navigate(
@@ -596,7 +611,8 @@ export function HoldingsPage() {
                 <TableRow>
                   {visibleColumns.map((c) => {
                     let subtitle: string | undefined
-                    if (c.key === 'pnlToday' || c.key === 'pnlTodayPct') subtitle = estimationTime
+                    if (c.key === 'pnlToday' || c.key === 'pnlTodayPct') subtitle = navDateStr
+                    else if (c.key === 'estimatedPnlToday' || c.key === 'estimatedPnlTodayPct') subtitle = estimationTime
                     else if (c.key === 'latestNav') subtitle = navDateStr
                     return (
                       <SortableHead
@@ -617,7 +633,7 @@ export function HoldingsPage() {
                   <TableRow key={r.holdingId}>
                     {visibleColumns.map((c) => (
                       <TableCell key={c.key}>
-                        {renderCell(c.key, r)}
+                        {renderCell(c.key, r, hideAmounts)}
                       </TableCell>
                     ))}
                     <TableCell className="text-right">
@@ -660,18 +676,23 @@ export function HoldingsPage() {
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onClick={() => {
+                              const navIsToday =
+                                r.latestNavDate != null &&
+                                new Date(r.latestNavDate).toDateString() === new Date().toDateString()
                               alert(
                                 [
                                   `账户：${r.accountName}`,
                                   `基金：${r.fundName} (${r.fundCode})`,
                                   `最新净值：${r.latestNav != null ? formatNumber(r.latestNav, 4) : '—'}`,
-                                  `持有金额：${formatCurrency(r.currentMarketValue)}`,
+                                  `持有金额：${hideAmounts ? HIDDEN : formatCurrency(r.currentMarketValue)}`,
                                   `持有份额：${formatNumber(r.currentShares, 2)}`,
-                                  `当前成本：${formatCurrency(r.currentCost)}`,
+                                  `当前成本：${hideAmounts ? HIDDEN : formatCurrency(r.currentCost)}`,
                                   `成本单价：${r.costPerShare != null ? formatNumber(r.costPerShare, 4) : '—'}`,
-                                  `今日盈亏：${formatCurrency(r.pnlToday)} (${formatPercent(r.pnlTodayPct)})`,
-                                  `昨日涨幅：${r.previousChangePct != null ? formatPercent(r.previousChangePct / 100) : '—'}`,
-                                  `累计盈亏：${formatCurrency(r.pnlTotal)} (${formatPercent(r.pnlTotalPct)})`,
+                                  `今日收益：${navIsToday ? `${hideAmounts ? HIDDEN : formatCurrency(r.pnlToday)} (今日涨幅：${formatPercent(r.pnlTodayPct)})` : '—'}`,
+                                  `本周收益：${hideAmounts ? HIDDEN : formatCurrency(r.weekReturn)} (${formatPercent(r.weekReturnPct)})`,
+                                  `本月收益：${hideAmounts ? HIDDEN : formatCurrency(r.monthReturn)} (${formatPercent(r.monthReturnPct)})`,
+                                  `今年涨幅：${formatPercent(r.yearReturnPct)}`,
+                                  `累计盈亏：${hideAmounts ? HIDDEN : formatCurrency(r.pnlTotal)} (${formatPercent(r.pnlTotalPct)})`,
                                   `买入日期：${r.firstBuyDate}`,
                                   `持有天数：${r.holdingDays}`,
                                 ].join('\n'),
@@ -704,11 +725,24 @@ export function HoldingsPage() {
           )}
         </CardContent>
       </Card>
+
+      <SyncDialog
+        open={syncOpen}
+        onOpenChange={setSyncOpen}
+        defaultAccountId={accountFilter}
+      />
     </div>
   )
 }
 
-function renderCell(key: SortKey, r: Row) {
+function renderCell(key: SortKey, r: Row, hideAmounts: boolean) {
+  const hide = hideAmounts && AMOUNT_KEYS.has(key)
+  const amt = (v: number) => (hide ? HIDDEN : formatCurrency(v))
+  const cls = (v: number) => (hide ? '' : colorClass(v))
+  // 今日收益仅当净值日期为今天时才显示
+  const isToday =
+    r.latestNavDate != null &&
+    new Date(r.latestNavDate).toDateString() === new Date().toDateString()
   switch (key) {
     case 'accountName':
       return <span className="text-xs">{r.accountName}</span>
@@ -719,11 +753,11 @@ function renderCell(key: SortKey, r: Row) {
     case 'latestNav':
       return r.latestNav != null ? formatNumber(r.latestNav, 4) : '—'
     case 'currentMarketValue':
-      return formatCurrency(r.currentMarketValue)
+      return amt(r.currentMarketValue)
     case 'pnlTotal':
       return (
-        <span className={colorClass(r.pnlTotal)}>
-          {formatCurrency(r.pnlTotal)}
+        <span className={cls(r.pnlTotal)}>
+          {amt(r.pnlTotal)}
         </span>
       )
     case 'pnlTotalPct':
@@ -733,33 +767,75 @@ function renderCell(key: SortKey, r: Row) {
         </span>
       )
     case 'pnlToday':
+      if (!isToday) return '—'
       return (
-        <span className={colorClass(r.pnlToday)}>
-          {formatCurrency(r.pnlToday)}
+        <span className={cls(r.pnlToday)}>
+          {amt(r.pnlToday)}
         </span>
       )
     case 'pnlTodayPct':
+      if (!isToday) return '—'
       return (
         <span className={colorClass(r.pnlTodayPct)}>
           {formatPercent(r.pnlTodayPct)}
         </span>
       )
-    case 'previousChangePct':
-      return r.previousChangePct != null ? (
-        <span className={colorClass(r.previousChangePct)}>
-          {formatPercent(r.previousChangePct / 100)}
-        </span>
-      ) : (
-        '—'
-      )
     case 'currentShares':
       return formatNumber(r.currentShares, 2)
+    case 'currentCost':
+      return amt(r.currentCost)
     case 'costPerShare':
       return r.costPerShare != null ? formatNumber(r.costPerShare, 4) : '—'
-    case 'holdingDays':
-      return r.holdingDays
-    case 'firstBuyDate':
-      return r.firstBuyDate
+    case 'portfolioWeight':
+      return formatPercent(r.portfolioWeight)
+    case 'weekReturn':
+      return (
+        <span className={cls(r.weekReturn)}>
+          {amt(r.weekReturn)}
+        </span>
+      )
+    case 'weekReturnPct':
+      return (
+        <span className={colorClass(r.weekReturnPct)}>
+          {formatPercent(r.weekReturnPct)}
+        </span>
+      )
+    case 'monthReturn':
+      return (
+        <span className={cls(r.monthReturn)}>
+          {amt(r.monthReturn)}
+        </span>
+      )
+    case 'monthReturnPct':
+      return (
+        <span className={colorClass(r.monthReturnPct)}>
+          {formatPercent(r.monthReturnPct)}
+        </span>
+      )
+    case 'yearReturn':
+      return (
+        <span className={cls(r.yearReturn)}>
+          {amt(r.yearReturn)}
+        </span>
+      )
+    case 'yearReturnPct':
+      return (
+        <span className={colorClass(r.yearReturnPct)}>
+          {formatPercent(r.yearReturnPct)}
+        </span>
+      )
+    case 'estimatedPnlToday':
+      return (
+        <span className={cls(r.estimatedPnlToday)}>
+          {amt(r.estimatedPnlToday)}
+        </span>
+      )
+    case 'estimatedPnlTodayPct':
+      return (
+        <span className={colorClass(r.estimatedPnlTodayPct)}>
+          {formatPercent(r.estimatedPnlTodayPct)}
+        </span>
+      )
   }
 }
 

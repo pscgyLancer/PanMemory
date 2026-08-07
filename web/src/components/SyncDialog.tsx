@@ -1,8 +1,13 @@
-import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
 import { useAccounts, useSyncParse, useSyncApply } from '@/hooks/queries'
 import type { SyncApplyItem, SyncApplyResult, SyncParseItem } from '@/types/api'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -25,8 +30,16 @@ import { formatCurrency, colorClass } from '@/lib/format'
 
 type PreviewItem = SyncParseItem & { enabled: boolean }
 
-export function SyncPage() {
-  const navigate = useNavigate()
+export function SyncDialog({
+  open,
+  onOpenChange,
+  defaultAccountId,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** 当前选中的账户筛选值（'all' 或账户 id），用于预设目标账户 */
+  defaultAccountId?: string
+}) {
   const accountsQuery = useAccounts()
   const parseMutation = useSyncParse()
   const applyMutation = useSyncApply()
@@ -37,6 +50,23 @@ export function SyncPage() {
   const [items, setItems] = useState<PreviewItem[]>([])
   const [applied, setApplied] = useState<SyncApplyResult | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // 对话框打开时重置状态并预设账户
+  useEffect(() => {
+    if (open) {
+      setAccountId(
+        defaultAccountId && defaultAccountId !== 'all' ? defaultAccountId : '',
+      )
+      setFile(null)
+      setItems([])
+      setApplied(null)
+      setPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev)
+        return null
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
 
   const handleFile = (f: File | null) => {
     setFile(f)
@@ -84,23 +114,24 @@ export function SyncPage() {
   const accounts = accountsQuery.data ?? []
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <h1 className="text-lg font-semibold">截图同步持仓</h1>
-        <span className="text-xs text-muted-foreground">
-          上传持仓截图，AI 识别后批量更新 / 新建持仓
-        </span>
-      </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>截图同步持仓</DialogTitle>
+          <DialogDescription>
+            上传持仓截图，AI 识别后批量更新 / 新建持仓
+          </DialogDescription>
+        </DialogHeader>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm">第一步：选择账户并上传截图</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-end gap-4">
+        {/* 第一步：选择账户并上传截图 */}
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-1.5">
               <span className="text-sm font-medium">目标账户</span>
-              <Select value={accountId} onValueChange={(v) => setAccountId(v as string)}>
+              <Select
+                value={accountId}
+                onValueChange={(v) => setAccountId(v as string)}
+              >
                 <SelectTrigger className="w-48">
                   <SelectValue placeholder="选择账户" />
                 </SelectTrigger>
@@ -149,25 +180,25 @@ export function SyncPage() {
               className="max-h-64 rounded-md border object-contain"
             />
           )}
-        </CardContent>
-      </Card>
+        </div>
 
-      {items.length > 0 && (
-        <Card>
-          <CardHeader className="pb-3">
+        {/* 第二步：确认解析结果 */}
+        {items.length > 0 && (
+          <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-sm">
-                第二步：确认解析结果（已选 {enabledCount}/{items.length}）
-              </CardTitle>
+              <span className="text-sm font-medium">
+                确认解析结果（已选 {enabledCount}/{items.length}）
+              </span>
               <Button
                 onClick={handleApply}
                 disabled={enabledCount === 0 || applyMutation.isPending}
+                size="sm"
               >
-                {applyMutation.isPending ? '应用中…' : `应用 ${enabledCount} 条`}
+                {applyMutation.isPending
+                  ? '应用中…'
+                  : `应用 ${enabledCount} 条`}
               </Button>
             </div>
-          </CardHeader>
-          <CardContent className="p-0">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -205,22 +236,19 @@ export function SyncPage() {
                     <TableCell className="text-right">
                       {formatCurrency(it.marketValue)}
                     </TableCell>
-                    <TableCell
-                      className={`text-right ${colorClass(it.pnl)}`}
-                    >
+                    <TableCell className={`text-right ${colorClass(it.pnl)}`}>
                       {formatCurrency(it.pnl)}
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
-          </CardContent>
-        </Card>
-      )}
+          </div>
+        )}
 
-      {applied && (
-        <Card>
-          <CardContent className="flex flex-col gap-2 pt-6">
+        {/* 第三步：同步完成 */}
+        {applied && (
+          <div className="flex flex-col gap-2">
             <p className="text-sm">
               同步完成：更新 {applied.updated} 条，新建 {applied.created} 条
               {applied.skipped > 0 ? `，跳过 ${applied.skipped} 条` : ''}
@@ -233,13 +261,17 @@ export function SyncPage() {
               </ul>
             )}
             <div>
-              <Button variant="outline" onClick={() => navigate('/holdings')}>
-                查看持仓
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenChange(false)}
+              >
+                完成
               </Button>
             </div>
-          </CardContent>
-        </Card>
-      )}
-    </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }

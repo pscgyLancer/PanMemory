@@ -262,6 +262,10 @@ namespace PanMemory.Infrastructure.Migrations
                         .HasPrecision(10, 4)
                         .HasColumnType("decimal(10,4)");
 
+                    b.Property<decimal?>("LatestNavChangePct")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("decimal(6,2)");
+
                     b.Property<DateTime?>("LatestNavDate")
                         .HasColumnType("datetime(6)");
 
